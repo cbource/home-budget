@@ -1,0 +1,3 @@
+pytest
+holidays>=0.108
+aiohttp

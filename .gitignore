@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+# never commit statements or budget data
+Statements/
+*statement*.pdf
+*statement*.csv
+.storage/
