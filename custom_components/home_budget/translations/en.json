@@ -24,13 +24,15 @@
     "step": {
       "init": {
         "title": "Budget settings",
-        "description": "Currency follows Home Assistant; changing it does not convert amounts already entered. The country sets weekends and bank holidays. Detailed tax estimates exist for Ireland only; elsewhere enter your own flat rates, or leave 0. The review is always calculated by the budget; an AI task only adds comments (optional). A monthly review runs at 09:00 on the 1st.",
+        "description": "Currency follows Home Assistant; changing it does not convert amounts already entered. The country sets weekends and bank holidays. The review is always calculated by the budget; an AI task only adds comments (optional). A monthly review runs at 09:00 on the 1st.",
         "data": {
           "country": "Country",
-          "savings_tax_percent": "Tax on savings interest (ignored for Ireland)",
-          "gains_tax_percent": "Tax on investment gains (ignored for Ireland)",
+          "tax_mode": "Tax estimates",
           "ai_task_entity": "AI task for comments (optional)",
           "notify_service": "Phone to tell when the monthly review is ready (optional)"
+        },
+        "data_description": {
+          "tax_mode": "Automatic uses built-in rules where your country has them, and otherwise asks for your rates. Estimates are not tax advice."
         }
       },
       "external": {
@@ -46,10 +48,27 @@
         "data": {
           "subdivision": "State, province or region"
         }
+      },
+      "tax": {
+        "title": "Tax rates",
+        "description": "Enter the rates to estimate with, or leave 0 for no estimate.",
+        "data": {
+          "savings_tax_percent": "Tax on savings interest",
+          "gains_tax_percent": "Tax on investment gains"
+        }
       }
     },
     "error": {
       "not_confirmed": "Tick the box to use this AI, or close the window and choose another."
+    }
+  },
+  "selector": {
+    "tax_mode": {
+      "options": {
+        "auto": "Automatic",
+        "flat": "My own flat rates",
+        "none": "No tax estimates"
+      }
     }
   }
 }

@@ -23,6 +23,7 @@ from .const import (
     CONF_NOTIFY,
     CONF_SAVINGS_TAX,
     CONF_SUBDIVISION,
+    CONF_TAX_MODE,
     LOCAL_AI_PLATFORMS,
 )
 
@@ -41,6 +42,7 @@ def region_for(hass: HomeAssistant, entry: ConfigEntry) -> region.Region:
         currency=hass.config.currency or "EUR",
         savings_tax_rate=options.get(CONF_SAVINGS_TAX, 0) / 100,
         gains_tax_rate=options.get(CONF_GAINS_TAX, 0) / 100,
+        tax_mode=options.get(CONF_TAX_MODE, "auto"),
     )
 
 

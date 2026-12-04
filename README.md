@@ -1,10 +1,13 @@
+<img src="docs/icon.svg" alt="" width="96" align="left">
+
 # Home Budget for Home Assistant
+<br clear="left">
 
 [![Validate](https://github.com/cbource/home-budget/actions/workflows/validate.yml/badge.svg)](https://github.com/cbource/home-budget/actions/workflows/validate.yml)
 
 A small, manual-entry budget that lives on a Home Assistant dashboard. No bank connection and no entities: your figures stay in Home Assistant's own storage.
 
-Works with your Home Assistant country and currency; detailed tax estimates are for Ireland. The interface is English. Screenshots use made-up data.
+Uses your Home Assistant country and currency. The interface is English. Screenshots use made-up data.
 
 <img src="docs/review.png" alt="Review tab with made-up figures" width="320"> <img src="docs/whatif.png" alt="Loan what-if simulator with made-up figures" width="320">
 
@@ -45,18 +48,16 @@ Give the dashboard the URL `dashboard-budget` if you want the monthly notificati
 
 Optional, under the integration's **Configure**:
 - **Country** (and state or region), if different from Home Assistant's. Currency follows Home Assistant; changing it does not convert amounts already entered.
-- **Tax rates** for savings interest and investment gains outside Ireland.
+- **Tax estimates:** automatic, your own flat rates, or none.
 - **AI task** for review comments. Ollama is treated as local; any other asks you to confirm that your budget figures will be sent to it.
 - **Phone** to notify when the monthly review is ready (09:00 on the 1st).
 
 If the card does not appear after installing or updating, refresh the browser, or in the companion app use **Reset frontend cache**.
 
-## Country and tax
-| | Ireland | Elsewhere |
-| --- | --- | --- |
-| Weekends and bank holidays | Yes, including Good Friday and announced bank closing days | From the `holidays` library; unknown country skips weekends only |
-| Savings interest | 33% DIRT | Your own flat rate, or none |
-| Investment gains | Exit tax, CGT, ETF 8-year dates | Your own flat rate on net gain, or no estimate |
+## Country, currency and tax
+- **Currency and country** come from Home Assistant; the country can be overridden, with a state or region where holidays differ. Weekends and bank holidays follow it.
+- **Tax estimates** are a setting: **Automatic** uses built-in rules where your country has them and otherwise asks for your rates; **My own flat rates**; or **None**.
+- **Built-in rules** so far: Ireland (deposit interest tax, ETF exit tax, capital gains tax and the ETF 8-year rule). Other countries are welcome as contributions: a preset in `region.py` and its rules in `investments.py`.
 
 ## Statement import
 It is for finding things you missed, not for tracking accounts. Every file is previewed before anything is kept, and nothing in your budget changes until you save it.
@@ -74,8 +75,8 @@ It is for finding things you missed, not for tracking accounts. Every file is pr
 Delete the integration under Devices & services, delete your dashboard, then remove the download in the Marketplace (or delete the folder) and restart. Your data files `/config/.storage/home_budget` and `home_budget_history` stay until you delete them.
 
 ## Limits
-- **Not financial or tax advice.** Irish rates are hard-coded in `investments.py` (exit tax 38% in 2026, 35% from 2027 as announced; CGT 31% from 7 October 2026) and `region.py` (DIRT 33%). Check them against Revenue.
-- Banks may close on days the holiday library does not list; Irish extra days are added by hand in `workdays.py`.
+- **Not financial or tax advice.** Built-in rates are hard-coded and can go out of date. Ireland: exit tax 38% in 2026, 35% from 2027 as announced; CGT 31% from 7 October 2026 (`investments.py`); deposit interest tax 33% (`region.py`). Check them with your tax authority.
+- Banks may close on days the holiday library does not list; extra days can be added in `workdays.py`.
 - Interest is a monthly approximation; lenders and banks may differ. The simulator assumes extra payments shorten the term.
 - Yahoo Finance is an unofficial source and can stop working; you can type prices instead.
 - English only. Amounts assume at most two decimals.

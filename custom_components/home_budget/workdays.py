@@ -1,8 +1,9 @@
 """Banking days for the configured country.
 
-Closed: that country's weekend, public and bank holidays. For Ireland also Good
-Friday, weekday substitutes for fixed holidays that land on a weekend, and extra
-days announced by banks. Without a known country only weekends are skipped.
+Closed: that country's weekend, public and bank holidays. Where banks differ from
+the holiday library, a country can add rules (Ireland: Good Friday, weekday
+substitutes and announced extra days). Without a known country only weekends are
+skipped.
 """
 
 from __future__ import annotations

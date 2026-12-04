@@ -21,7 +21,7 @@ ACCOUNTS = ("current", "savings", "loan")
 MAX_IMPORTS = 60
 MAX_STORED = 60_000
 
-STOP = set("to from payment transfer the of for and ltd limited ireland irl dac plc inc gmbh direct debit card ref reference pocket eur gbp usd".split())
+STOP = set("to from payment transfer the of for and ltd limited dac plc inc gmbh llc corp co sa srl bv ag nv direct debit card ref reference pocket eur gbp usd".split())
 CATEGORIES = {
     "Groceries": r"tesco|aldi|lidl|dunnes|supervalu|marks & spencer|sainsbury|asda|morrisons|waitrose|rewe|edeka|carrefour|leclerc|mercadona|albert heijn|walmart|kroger|costco|whole foods|trader joe|超市|盒马|スーパー|イオン|セブン|ローソン|ファミリー",
     "Eating out and takeaway": r"mcdonald|burger|kfc|starbucks|costa|just ?eat|deliveroo|uber ?eats|doordash|grubhub|restaurant|cafe|coffee|pizza|takeaway|美团|饿了么|餐|マクドナルド|飲食",

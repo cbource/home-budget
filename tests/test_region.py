@@ -14,18 +14,22 @@ from test_budget import add, bill
 from test_prices import Session
 
 
-@pytest.fixture(autouse=True)
-def restore():
-    yield
-    region.configure(region.Region())
-
-
 def use(**kw):
     region.configure(region.Region(**kw))
 
 
-def test_ireland_is_unchanged_by_default():
-    assert region.current.irish and region.current.savings_tax == 0.33
+def test_nothing_is_country_specific_until_configured():
+    plain = region.Region()
+    assert plain.country == "" and plain.preset is None and plain.savings_tax == 0 and plain.gains_tax == 0
+
+
+def test_a_preset_applies_automatically_and_can_be_overridden():
+    assert region.current.preset == "IE" and region.current.savings_tax == 0.33
+    use(country="IE", tax_mode="flat", savings_tax_rate=0.1)
+    assert region.current.preset is None and region.current.savings_tax == 0.1
+    use(country="IE", tax_mode="none", savings_tax_rate=0.1, gains_tax_rate=0.2)
+    assert region.current.savings_tax == 0 and region.current.gains_tax == 0
+    use(country="IE")
     assert workdays.next_working(date(2026, 12, 25)) == date(2026, 12, 30)
 
 
@@ -70,11 +74,11 @@ def test_irish_tax_rules_stay_in_ireland():
     assert view["holdings"][0]["deemed"] is None and view["portfolio"]["tax"] == 0
     use(country="DE", currency="EUR", gains_tax_rate=0.25)
     assert budget.summarise(holding(today), today)["portfolio"]["tax"] == 25000
-    use()
+    use(country="IE")
     assert budget.summarise(holding(today), today)["holdings"][0]["deemed"] == "2028-01-01"
 
 
-@pytest.mark.parametrize(("settings", "gain"), [({"country": "FR"}, 1000), ({"country": "FR", "savings_tax_rate": 0.3}, 700), ({}, 670)])
+@pytest.mark.parametrize(("settings", "gain"), [({"country": "FR"}, 1000), ({"country": "FR", "savings_tax_rate": 0.3}, 700), ({"country": "IE"}, 670)])
 def test_interest_tax_by_country(settings, gain):
     use(**settings)
     data = add(budget.empty_data(), "savings", date(2026, 12, 4), name="Pot", balance=100000, rate=12.0)

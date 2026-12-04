@@ -542,7 +542,7 @@ def read_pdf_lines(lines: list[str], settings: dict, country: str) -> dict:
 # --- entry point ------------------------------------------------------------------
 
 
-def parse(filename: str, raw: bytes, settings: dict | None = None, country: str = "IE", currency: str = "EUR") -> dict:
+def parse(filename: str, raw: bytes, settings: dict | None = None, country: str = "", currency: str = "EUR") -> dict:
     """Read a file into rows. Raises ValueError with a message for the owner."""
     settings = settings or {}
     if not raw:

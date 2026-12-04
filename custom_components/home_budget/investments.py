@@ -1,6 +1,6 @@
-"""Holdings valuation and rough Irish tax estimates. Pure Python.
+"""Holdings valuation and rough tax estimates. Pure Python.
 
-Rates: exit tax 41% before 2026, 38% in 2026, 35% from 2027 (Budget 2027);
+Without a preset a single flat rate applies to the net gain. The Ireland preset: exit tax 41% before 2026, 38% in 2026, 35% from 2027 (Budget 2027);
 CGT 33% before 7 October 2026, 31% from then, first 1,270 euro a year exempt.
 """
 
@@ -52,7 +52,7 @@ def holding_status(holding: dict, prices: dict, today: date) -> dict:
         value = None if price is None else round(lot["units"] * price * 100)
         gain = None if value is None else value - lot["cost"]
         row = {**lot, "value": value, "gain": gain, "deemed": None, "deemed_tax": None}
-        if holding["kind"] == "etf" and region.current.irish:
+        if holding["kind"] == "etf" and region.current.preset == "IE":
             when = next_deemed(date.fromisoformat(lot["date"]), today)
             row["deemed"] = when.isoformat()
             if gain is not None:
@@ -61,7 +61,7 @@ def holding_status(holding: dict, prices: dict, today: date) -> dict:
     cost = sum(lot["cost"] for lot in lots)
     value = None if price is None else sum(lot["value"] for lot in lots)
     exit_tax = 0
-    if holding["kind"] == "etf" and price is not None and region.current.irish:
+    if holding["kind"] == "etf" and price is not None and region.current.preset == "IE":
         # Losses are not set against gains under exit tax.
         exit_tax = round(sum(max(lot["gain"], 0) for lot in lots) * exit_rate(today))
     upcoming = [lot for lot in lots if lot["deemed"]]
@@ -86,14 +86,14 @@ def holding_status(holding: dict, prices: dict, today: date) -> dict:
 
 def portfolio(holdings: list[dict], today: date) -> dict:
     priced = [h for h in holdings if h["value"] is not None]
-    if not region.current.irish:
+    if region.current.preset != "IE":
         # A single flat rate on the net gain; no allowances or special rules.
         taxed = sum(h["gain"] for h in priced if h["kind"] in ("etf", "share"))
-        tax = round(max(taxed, 0) * region.current.gains_tax_rate)
+        tax = round(max(taxed, 0) * region.current.gains_tax)
         return {
             "cost": sum(h["cost"] for h in priced), "value": sum(h["value"] for h in priced),
             "gain": sum(h["gain"] for h in priced), "exit_tax": 0, "cgt": 0, "tax": tax,
-            "unpriced": len(holdings) - len(priced), "exit_rate": 0, "cgt_rate": region.current.gains_tax_rate,
+            "unpriced": len(holdings) - len(priced), "exit_rate": 0, "cgt_rate": region.current.gains_tax,
         }
     share_gain = sum(h["gain"] for h in priced if h["kind"] == "share")
     cgt = round(max(share_gain - CGT_EXEMPTION, 0) * cgt_rate(today))

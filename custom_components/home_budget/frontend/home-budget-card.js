@@ -144,11 +144,11 @@ class HomeBudgetCard extends HTMLElement {
   }
 
   _money(cents) {
-    return new Intl.NumberFormat(this._hass.locale?.language || "en-IE", { style: "currency", currency: this._data?.region?.currency || this._hass.config?.currency || "EUR" }).format(cents / 100);
+    return new Intl.NumberFormat(this._hass.locale?.language || navigator.language, { style: "currency", currency: this._data?.region?.currency || this._hass.config?.currency || "EUR" }).format(cents / 100);
   }
 
   _date(iso, opts = { day: "numeric", month: "short" }) {
-    return new Date(`${iso.length === 7 ? `${iso}-01` : iso}T12:00:00`).toLocaleDateString(this._hass.locale?.language || "en-IE", opts);
+    return new Date(`${iso.length === 7 ? `${iso}-01` : iso}T12:00:00`).toLocaleDateString(this._hass.locale?.language || navigator.language, opts);
   }
 
   _render() {
@@ -437,7 +437,7 @@ class HomeBudgetCard extends HTMLElement {
         ${this._tile("Value", t.value, t.unpriced ? `${t.unpriced} without a price` : "")}
         ${this._tile("Invested", t.cost)}
         ${this._tile("Gain or loss", t.gain, t.cost ? `${((t.gain / t.cost) * 100).toFixed(1)}%` : "")}
-        ${d.region.irish ? this._tile("Tax if sold today", t.tax, `ETF ${this._money(t.exit_tax)} · shares ${this._money(t.cgt)}`) : d.region.gains_tax ? this._tile("Tax if sold today", t.tax, `${+(d.region.gains_tax * 100).toFixed(2)}% of net gain`) : ""}
+        ${d.region.preset === "IE" ? this._tile("Tax if sold today", t.tax, `ETF ${this._money(t.exit_tax)} · shares ${this._money(t.cgt)}`) : d.region.gains_tax ? this._tile("Tax if sold today", t.tax, `${+(d.region.gains_tax * 100).toFixed(2)}% of net gain`) : ""}
       </div>` : `<p class="sub">Add your ETFs and shares.</p>`;
     const rows = d.holdings.map((h) => {
       const price = h.price === null ? (h.price_error || "waiting for a price") : `${this._money(Math.round(h.price * 100))} each${h.manual_price !== null ? " (entered by you)" : h.price_at ? `, ${this._date(h.price_at.slice(0, 10))} ${h.price_at.slice(11, 16)}` : ""}`;
@@ -453,7 +453,7 @@ class HomeBudgetCard extends HTMLElement {
     return `${head}${rows}
       <button class="primary add" data-do="new" data-kind="holding">Add investment</button>
       ${d.holdings.length ? `<button class="add" data-do="refresh">${this._refreshing ? "Refreshing…" : "Refresh prices"}</button>` : ""}
-      <p class="sub">${d.region.irish ? `Tax is a rough estimate, not advice: exit tax ${Math.round(t.exit_rate * 100)}% on ETF gains, CGT ${Math.round(t.cgt_rate * 100)}% on share gains above €1,270, ignoring other sales, past losses and tax already paid.` : d.region.gains_tax ? "Tax is a flat estimate from your own rate, without allowances or special rules. Not advice." : "No tax estimate: set a rate under the integration's Configure options if wanted."} Prices come from Yahoo Finance (unofficial).</p>`;
+      <p class="sub">${d.region.preset === "IE" ? `Tax is a rough estimate, not advice: exit tax ${Math.round(t.exit_rate * 100)}% on ETF gains, CGT ${Math.round(t.cgt_rate * 100)}% on share gains above €1,270, ignoring other sales, past losses and tax already paid.` : d.region.gains_tax ? "Tax is a flat estimate from your own rate, without allowances or special rules. Not advice." : "No tax estimate. Rates can be set under the integration's Configure options."} Prices come from Yahoo Finance (unofficial).</p>`;
   }
 
   _table(rows) {
@@ -629,8 +629,8 @@ class HomeBudgetCard extends HTMLElement {
         ${this._moneyField(`Total paid in ${this._code()}, with fees`, "cost", x.cost, `min="0" required`)}
         <button type="button" class="remove">Remove this purchase</button></fieldset>`;
     const fields = this._field("Name", "name", i.name, `maxlength="80" required`)
-      + this._field("Ticker or ISIN (e.g. VWCE.DE, AAPL, IE00…)", "symbol", i.symbol, `maxlength="20" autocapitalize="characters"`)
-      + `<label>Type<select name="kind">${(this._data.region.irish ? [["etf", "ETF (exit tax, 8-year rule)"], ["share", "Shares (capital gains tax)"], ["other", "Other (no tax estimate)"]] : [["etf", "ETF"], ["share", "Shares"], ["other", "Other (never taxed in estimate)"]]).map(([v, l]) => `<option value="${v}" ${v === (i.kind || "etf") ? "selected" : ""}>${l}</option>`).join("")}</select></label>`
+      + this._field("Ticker or ISIN (e.g. AAPL, VOD.L, VWCE.DE, or an ISIN)", "symbol", i.symbol, `maxlength="20" autocapitalize="characters"`)
+      + `<label>Type<select name="kind">${(this._data.region.preset === "IE" ? [["etf", "ETF (exit tax, 8-year rule)"], ["share", "Shares (capital gains tax)"], ["other", "Other (no tax estimate)"]] : [["etf", "ETF"], ["share", "Shares"], ["other", "Other (never taxed in estimate)"]]).map(([v, l]) => `<option value="${v}" ${v === (i.kind || "etf") ? "selected" : ""}>${l}</option>`).join("")}</select></label>`
       + this._field("Shares I hold now", "shares", held, `type="number" step="any" min="0" inputmode="decimal"`)
       + this._field(`Current price per share in ${this._code()} (optional with a ticker)`, "price", shown, `type="number" step="any" min="0" inputmode="decimal"`)
       + `<label><input type="checkbox" name="pin" ${i.manual_price != null ? "checked" : ""}>Always use my price (no automatic updates)</label>`
