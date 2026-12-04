@@ -17,10 +17,10 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_time_change, async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
-from homeassistant.util import dt as dt_util
 
-from . import actions, budget, websocket, workdays
-from .const import CARD_FILE, DOMAIN, STORAGE_KEY, STORAGE_VERSION, URL_BASE, VERSION
+from . import actions, budget, history, websocket
+from .upload import ImportView
+from .const import CARD_FILE, DOMAIN, HISTORY_KEY, STORAGE_KEY, STORAGE_VERSION, URL_BASE, VERSION
 
 _LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -30,6 +30,8 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 class BudgetRuntime:
     store: Store
     data: dict
+    history_store: Store
+    history: dict
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     review_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -39,20 +41,22 @@ type BudgetConfigEntry = ConfigEntry[BudgetRuntime]
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Serve the card and register the websocket commands (once per run)."""
-    # The holiday library imports its country module on first use; do that off the event loop.
-    await hass.async_add_executor_job(workdays.closed_days, dt_util.now().year)
     await hass.http.async_register_static_paths(
         [StaticPathConfig(URL_BASE, str(Path(__file__).parent / "frontend"), False)]
     )
     add_extra_js_url(hass, f"{URL_BASE}/{CARD_FILE}?v={VERSION}")
     websocket.async_register(hass)
+    hass.http.register_view(ImportView())
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: BudgetConfigEntry) -> bool:
     store: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY, private=True, atomic_writes=True)
     data = {**budget.empty_data(), **(await store.async_load() or {})}
-    entry.runtime_data = BudgetRuntime(store, data)
+    history_store: Store = Store(hass, STORAGE_VERSION, HISTORY_KEY, private=True, atomic_writes=True)
+    imported = {**history.empty(), **(await history_store.async_load() or {})}
+    entry.runtime_data = BudgetRuntime(store, data, history_store, imported)
+    await actions.async_apply_region(hass, entry)
 
     async def refresh(_now: datetime | None = None) -> None:
         await actions.async_refresh_prices(hass, entry)
@@ -61,7 +65,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: BudgetConfigEntry) -> bo
         await actions.async_record_month(hass, entry)
 
     async def monthly(now: datetime) -> None:
-        if now.day != 1 or not entry.options.get("ai_task_entity"):
+        # Runs if there is an AI to ask or a phone to tell.
+        if now.day != 1 or not (entry.options.get("ai_task_entity") or entry.options.get("notify_service")):
             return
         try:
             await actions.async_monthly_review(hass, entry)

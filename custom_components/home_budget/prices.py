@@ -12,7 +12,11 @@ URL = "https://query1.finance.yahoo.com/v8/finance/chart/{}?range=1d&interval=1d
 SEARCH = "https://query2.finance.yahoo.com/v1/finance/search?q={}&quotesCount=10&newsCount=0"
 HEADERS = {"User-Agent": "Mozilla/5.0"}
 ISIN = re.compile(r"[A-Z]{2}[A-Z0-9]{9}[0-9]")
-EURO_SUFFIXES = (".DE", ".AS", ".PA", ".MI")
+# Exchanges to try, by budget currency, when looking up an ISIN.
+SUFFIXES = {
+    "EUR": (".DE", ".AS", ".PA", ".MI"), "GBP": (".L",), "CHF": (".SW",), "SEK": (".ST",), "NOK": (".OL",),
+    "DKK": (".CO",), "PLN": (".WA",), "CAD": (".TO",), "AUD": (".AX",),
+}
 MINOR = {"GBp": "GBP", "GBX": "GBP", "ZAc": "ZAR", "ILA": "ILS"}
 
 
@@ -27,40 +31,46 @@ async def _quote(session: aiohttp.ClientSession, symbol: str) -> tuple[float, st
     return float(meta["regularMarketPrice"]), meta["currency"]
 
 
-async def _resolve(session: aiohttp.ClientSession, isin: str) -> tuple[str, float, str]:
-    """Find a priced listing for an ISIN, preferring one quoted in euro."""
+def _in_major(price: float, currency: str) -> tuple[float, str]:
+    return (price / 100, MINOR[currency]) if currency in MINOR else (price, currency)
+
+
+async def _resolve(session: aiohttp.ClientSession, isin: str, base: str) -> tuple[str, float, str]:
+    """Find a priced listing for an ISIN, preferring one quoted in the budget's currency."""
     async with session.get(SEARCH.format(isin), headers=HEADERS, timeout=aiohttp.ClientTimeout(total=15)) as response:
         response.raise_for_status()
         found = [row["symbol"] for row in (await response.json(content_type=None)).get("quotes", []) if row.get("symbol")]
-    # Searching an ISIN tends to return a London line; try its euro-exchange twins first.
-    twins = [s.split(".")[0] + suffix for s in found if not s.startswith(isin) for suffix in EURO_SUFFIXES]
-    for wanted_euro, candidates in ((True, twins + found), (False, found)):
+    # Searching an ISIN tends to return one line; try its twins on local exchanges first.
+    twins = [s.split(".")[0] + suffix for s in found if not s.startswith(isin) for suffix in SUFFIXES.get(base, ())]
+    for wanted_base, candidates in ((True, twins + found), (False, found)):
         for symbol in candidates:
             try:
                 price, currency = await _quote(session, symbol)
             except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, IndexError, TypeError, ValueError):
                 continue
-            if currency == "EUR" or not wanted_euro:
+            if _in_major(price, currency)[1] == base or not wanted_base:
                 return symbol, price, currency
     raise ValueError("No listing found")
 
 
-async def fetch(session: aiohttp.ClientSession, symbols: set[str], now: str) -> dict:
-    """Return {symbol: {eur, price, currency, at}} or {symbol: {error}}."""
-    rates: dict[str, float] = {"EUR": 1.0}
+async def fetch(session: aiohttp.ClientSession, symbols: set[str], now: str, base: str = "EUR") -> dict:
+    """Return {symbol: {eur, base, price, currency, at}} or {symbol: {error}}.
+
+    "eur" is the price in the budget currency; the name is kept for stored data.
+    """
+    rates: dict[str, float] = {base: 1.0}
     result = {}
     for symbol in sorted(symbols):
         try:
             listing = None
             if ISIN.fullmatch(symbol):
-                listing, price, currency = await _resolve(session, symbol)
+                listing, price, currency = await _resolve(session, symbol, base)
             else:
                 price, currency = await _quote(session, symbol)
-            if currency in MINOR:
-                price, currency = price / 100, MINOR[currency]
+            price, currency = _in_major(price, currency)
             if currency not in rates:
-                rates[currency] = (await _quote(session, f"{currency}EUR=X"))[0]
-            result[symbol] = {"eur": price * rates[currency], "price": price, "currency": currency, "at": now}
+                rates[currency] = (await _quote(session, f"{currency}{base}=X"))[0]
+            result[symbol] = {"eur": price * rates[currency], "base": base, "price": price, "currency": currency, "at": now}
             if listing:
                 result[symbol]["listing"] = listing
         except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, IndexError, TypeError, ValueError):

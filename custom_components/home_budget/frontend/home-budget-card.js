@@ -1,4 +1,4 @@
-const TABS = [["overview", "Overview"], ["bills", "Bills"], ["loans", "Loans"], ["savings", "Savings"], ["invest", "Invest"], ["income", "Income"], ["review", "Review"]];
+const TABS = [["overview", "Overview"], ["bills", "Bills"], ["loans", "Loans"], ["savings", "Savings"], ["invest", "Invest"], ["income", "Income"], ["review", "Review"], ["import", "Import"]];
 const KIND = { etf: "ETF", share: "Shares", other: "Other" };
 const FREQ = { 1: "Monthly", 2: "Every 2 months", 3: "Every 3 months", 6: "Every 6 months", 12: "Yearly" };
 
@@ -74,6 +74,9 @@ table.summary tr.total td{font-weight:700;font-size:16px;border-bottom-width:2px
 button.link{border:0;padding:2px 8px;font-size:13px;color:var(--secondary-text-color,#666)}
 table.compare th{font-size:12px;font-weight:500;color:var(--secondary-text-color,#666);text-align:right;padding:4px 0 4px 8px}
 table.compare td.amt{padding-left:8px;width:auto;text-align:right;white-space:nowrap}
+.wrap-text{overflow-wrap:anywhere}
+.row .under{border:0;padding-bottom:0}
+input[type=file]{padding:8px 0;border:0}
 details{margin:10px 0}
 summary{cursor:pointer;padding:6px 0}
 dialog::backdrop{background:rgba(0,0,0,.5)}
@@ -119,7 +122,7 @@ class HomeBudgetCard extends HTMLElement {
   }
 
   async _load() {
-    if (this.shadowRoot.querySelector("dialog")) return;
+    if (this.shadowRoot.querySelector("dialog") || (this._tab === "import" && this._preview)) return;
     try {
       this._data = await this._hass.callWS({ type: "home_budget/get" });
       this._error = "";
@@ -141,7 +144,7 @@ class HomeBudgetCard extends HTMLElement {
   }
 
   _money(cents) {
-    return new Intl.NumberFormat(this._hass.locale?.language || "en-IE", { style: "currency", currency: this._hass.config?.currency || "EUR" }).format(cents / 100);
+    return new Intl.NumberFormat(this._hass.locale?.language || "en-IE", { style: "currency", currency: this._data?.region?.currency || this._hass.config?.currency || "EUR" }).format(cents / 100);
   }
 
   _date(iso, opts = { day: "numeric", month: "short" }) {
@@ -166,6 +169,7 @@ class HomeBudgetCard extends HTMLElement {
         ${this[`_${this._tab}`](d)}`;
     }
     this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card class="card"><div class="wrap">${body}</div></ha-card>`;
+    if (this._tab === "import" && d) this._wireImport();
     this.shadowRoot.querySelectorAll("[data-fold]").forEach((el) => el.addEventListener("toggle", () => { this._open[el.dataset.fold] = el.open; }));
     this.shadowRoot.querySelectorAll("[data-month]").forEach((el) => el.addEventListener("click", () => { if (el.dataset.month) { this._month = el.dataset.month; this._error = ""; this._render(); } }));
     this.shadowRoot.querySelectorAll("[data-tab]").forEach((el) => el.addEventListener("click", () => { this._tab = el.dataset.tab; this._error = ""; this._render(); }));
@@ -331,17 +335,24 @@ class HomeBudgetCard extends HTMLElement {
 
   _interestLine(p) {
     if (!p.rate) return "";
-    return `<span class="sub">${p.rate}% · about ${this._money(p.monthly_interest)} a month${p.dirt ? " after DIRT" : ""}${p.earned ? ` · ${this._money(p.earned)} earned so far` : ""}</span>`;
+    return `<span class="sub">${p.rate}% · about ${this._money(p.monthly_interest)} a month${p.dirt && this._data.region.savings_tax ? ` after ${this._data.region.savings_tax_name}` : ""}${p.earned ? ` · ${this._money(p.earned)} earned so far` : ""}</span>`;
+  }
+
+  _code() { return this._data?.region?.currency || "EUR"; }
+
+  _taxName() {
+    const r = this._data.region;
+    return r.savings_tax ? `${+(r.savings_tax * 100).toFixed(2)}% ${r.savings_tax_name}` : "";
   }
 
   _interestFields(i) {
     return this._field("Day of month you add to it (optional; added automatically)", "save_day", i.save_day || "", `type="number" min="1" max="31"`)
       + this._field("Interest rate (% a year, 0 if none)", "rate", i.rate ?? 0, `type="number" step="0.001" min="0" max="100" inputmode="decimal"`)
-      + `<label><input type="checkbox" name="dirt" ${i.dirt === false ? "" : "checked"}>Take 33% DIRT off the interest</label>`;
+      + `<label ${this._taxName() ? "" : "hidden"}><input type="checkbox" name="dirt" ${i.dirt === false ? "" : "checked"}>Take ${esc(this._taxName())} off the interest</label>`;
   }
 
   _savings(d) {
-    return `${d.savings.length || d.plans.length ? `<div class="tiles">${this._tile("Total saved", d.totals.saved, d.plans.length ? "includes PCP and plan money" : "")}${d.totals.interest ? this._tile("Interest a month", d.totals.interest, "estimate, after any DIRT") : ""}</div>` : `<p class="sub">Add a general pot or a goal.</p>`}
+    return `${d.savings.length || d.plans.length ? `<div class="tiles">${this._tile("Total saved", d.totals.saved, d.plans.length ? "includes PCP and plan money" : "")}${d.totals.interest ? this._tile("Interest a month", d.totals.interest, "estimate, after any tax") : ""}</div>` : `<p class="sub">Add a general pot or a goal.</p>`}
       ${d.savings.map((p) => `<div class="row">
         ${p.planned || p.done ? `<button class="chip ${p.done ? "paid" : "due"}" data-do="saved" data-id="${p.id}">${p.done ? "Added" : "Add"} ${this._money(p.planned)}</button>` : ""}
         <div class="main" data-do="edit" data-kind="savings" data-id="${p.id}"><div>${esc(p.name)}</div>
@@ -357,6 +368,22 @@ class HomeBudgetCard extends HTMLElement {
   _list(kind) { return this._data[{ bill: "bills", income: "incomes", loan: "loans", savings: "savings", plan: "plans", holding: "holdings", allowance: "allowances" }[kind]]; }
 
   _action({ do: what, kind, id, payment, period, extra, sure }) {
+    if (what === "read") return this._upload(false);
+    if (what === "keep") return this._upload(true);
+    if (what === "discard") { this._file = null; this._preview = null; return this._render(); }
+    if (what === "dismiss") return this._history({ dismiss: id });
+    if (what === "restore") return this._history({ restore: true });
+    if (what === "fix") {
+      const found = this._past_imports.findings.find((f) => f.id === id);
+      const item = found.item;
+      if (found.form === "loan") return this._form("loan", item.id ? { ...this._list("loan").find((r) => r.id === item.id), balance: item.balance ?? undefined, payment: item.payment, rows: this._list("loan").find((r) => r.id === item.id).rows } : { ...item, rows: [] });
+      return this._form(found.form, found.form === "bill" || found.form === "income" ? { overrides: {}, ...item } : item);
+    }
+    if (what === "forget") {
+      if (this._confirm !== id) { this._confirm = id; this.shadowRoot.querySelector(`[data-do="forget"][data-id="${id}"]`).textContent = "Tap again"; return; }
+      this._confirm = null;
+      return this._history({ delete: id });
+    }
     if (what === "tab") { this._tab = id; return this._render(); }
     if (what === "spot") return this._spotForm(kind, this._list(kind).find((r) => r.id === id));
     if (what === "whatif") return this._whatIf(this._list("loan").find((r) => r.id === id));
@@ -410,7 +437,7 @@ class HomeBudgetCard extends HTMLElement {
         ${this._tile("Value", t.value, t.unpriced ? `${t.unpriced} without a price` : "")}
         ${this._tile("Invested", t.cost)}
         ${this._tile("Gain or loss", t.gain, t.cost ? `${((t.gain / t.cost) * 100).toFixed(1)}%` : "")}
-        ${this._tile("Tax if sold today", t.tax, `ETF ${this._money(t.exit_tax)} · shares ${this._money(t.cgt)}`)}
+        ${d.region.irish ? this._tile("Tax if sold today", t.tax, `ETF ${this._money(t.exit_tax)} · shares ${this._money(t.cgt)}`) : d.region.gains_tax ? this._tile("Tax if sold today", t.tax, `${+(d.region.gains_tax * 100).toFixed(2)}% of net gain`) : ""}
       </div>` : `<p class="sub">Add your ETFs and shares.</p>`;
     const rows = d.holdings.map((h) => {
       const price = h.price === null ? (h.price_error || "waiting for a price") : `${this._money(Math.round(h.price * 100))} each${h.manual_price !== null ? " (entered by you)" : h.price_at ? `, ${this._date(h.price_at.slice(0, 10))} ${h.price_at.slice(11, 16)}` : ""}`;
@@ -426,7 +453,7 @@ class HomeBudgetCard extends HTMLElement {
     return `${head}${rows}
       <button class="primary add" data-do="new" data-kind="holding">Add investment</button>
       ${d.holdings.length ? `<button class="add" data-do="refresh">${this._refreshing ? "Refreshing…" : "Refresh prices"}</button>` : ""}
-      <p class="sub">Tax is a rough estimate, not advice: exit tax ${Math.round(t.exit_rate * 100)}% on ETF gains, CGT ${Math.round(t.cgt_rate * 100)}% on share gains above €1,270, ignoring other sales, past losses and tax already paid. Prices come from Yahoo Finance (unofficial).</p>`;
+      <p class="sub">${d.region.irish ? `Tax is a rough estimate, not advice: exit tax ${Math.round(t.exit_rate * 100)}% on ETF gains, CGT ${Math.round(t.cgt_rate * 100)}% on share gains above €1,270, ignoring other sales, past losses and tax already paid.` : d.region.gains_tax ? "Tax is a flat estimate from your own rate, without allowances or special rules. Not advice." : "No tax estimate: set a rate under the integration's Configure options if wanted."} Prices come from Yahoo Finance (unofficial).</p>`;
   }
 
   _table(rows) {
@@ -463,7 +490,7 @@ class HomeBudgetCard extends HTMLElement {
       `<table>${d.holdings.map((h) => `<tr><td>${esc(h.name)}<span class="sub">${esc([KIND[h.kind], `${+h.units.toFixed(4)} units`].join(" · "))}</span>
         ${h.recurring ? `<span class="sub">${money(h.recurring.amount)} a month${h.recurring.next ? `, next ${esc(this._date(h.recurring.next))}` : ""}</span>` : ""}</td>
         <td class="amt">${h.value === null ? "–" : money(h.value)}${h.gain === null ? "" : `<span class="sub ${h.gain < 0 ? "neg" : "good"}">${h.gain >= 0 ? "+" : ""}${money(h.gain)}</span>`}</td></tr>`).join("")}</table>
-       <p class="sub">Paid in ${money(book.cost)} · estimated tax if sold today ${money(book.tax)}.</p>`, true) : "";
+       <p class="sub">Paid in ${money(book.cost)}${book.tax ? ` · estimated tax if sold today ${money(book.tax)}` : ""}.</p>`, true) : "";
     const standing = `<h3>Where you stand</h3><table class="summary"><tr><td>Saved</td><td class="amt">${money(d.totals.saved)}</td></tr>${d.holdings.length ? `<tr><td>ETFs and shares</td><td class="amt">${money(book.value)}</td></tr>` : ""}<tr><td>Owed</td><td class="amt">${money(d.totals.debt)}</td></tr></table>`;
 
     let everyday;
@@ -476,12 +503,118 @@ class HomeBudgetCard extends HTMLElement {
     const other = d.checks.filter((c) => c.level !== "warn");
     const checks = other.length ? this._fold("checks", "Other checks", `<span class="sub">${other.length}</span>`, `<ul>${other.map((c) => `<li class="${c.level}">${esc(c.text)}</li>`).join("")}</ul>`) : "";
 
-    const remarks = d.review ? d.review.text.split("\n\nAI comments\n")[1] || "The model added no usable comments." : "No review yet.";
-    const ai = this._fold("ai", "AI comments", d.review ? `<span class="sub">${esc(this._date(d.review.created.slice(0, 10)))}</span>` : "",
-      `<div class="review">${esc(remarks)}</div><button class="primary add" data-do="review">${this._writing ? "Writing… this can take a minute" : "Write a new review"}</button>
-       <p class="sub">Figures on this page are calculated by the card. Only these comments come from your local model, and they can be wrong. Not financial advice.</p>`);
+    const info = d.ai || { configured: false };
+    let ai;
+    if (!info.configured) {
+      ai = this._fold("ai", "AI comments", `<span class="sub">off</span>`, `<p class="sub">No AI is chosen, so nothing is sent anywhere. Everything on this page is calculated. To add short comments, choose one under the integration's Configure options.</p>`);
+    } else {
+      const written = d.review && d.review.by !== null;
+      const remarks = written ? d.review.text.split("\n\nAI comments\n")[1] || "The model added no usable comments." : "No comments yet.";
+      ai = this._fold("ai", "AI comments", written ? `<span class="sub">${esc(this._date(d.review.created.slice(0, 10)))}</span>` : "",
+        `${info.external ? `<p class="sub warn">${esc(info.name)} is not local: writing a review sends your budget figures to it.</p>` : ""}
+         <div class="review">${esc(remarks)}</div>
+         ${written && d.review.by ? `<p class="sub">Written by ${esc(d.review.by)}.</p>` : ""}
+         ${info.allowed ? `<button class="primary add" data-do="review">${this._writing ? "Writing… this can take a minute" : "Write a new review"}</button>` : `<p class="warn">This AI is missing or not confirmed. Open the integration's Configure options.</p>`}
+         <p class="sub">Figures on this page are calculated by the card. Only these comments come from the model, and they can be wrong. Not financial advice.</p>`);
+    }
 
     return `${top}${alerts}${sections}${holdings}${everyday}${ahead}${checks}${ai}${standing}`;
+  }
+
+  async _history(change) {
+    try { this._past_imports = await this._hass.callWS({ type: "home_budget/history", ...change }); }
+    catch (err) { this._error = err.message; }
+    if (!this.shadowRoot.querySelector("dialog")) this._render();
+  }
+
+  _import(d) {
+    if (!this._past_imports) { if (!this._loadingImports) { this._loadingImports = true; this._history({}).finally(() => { this._loadingImports = false; }); } return `<p class="sub">Loading…</p>`; }
+    const h = this._past_imports, p = this._preview, s = this._settings || {};
+    const pick = (name, label, options, value) => `<label>${label}<select name="${name}">${options.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(value ?? "") ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
+    const form = `<p class="sub">Import past statements to find bills, savings and loan details you may have missed. Nothing in your budget changes until you save it yourself. Files are read inside Home Assistant.</p>
+      <label>Statement file (PDF, CSV, Excel, OFX/QFX or CAMT)<input type="file" name="file" accept=".pdf,.csv,.txt,.xlsx,.ofx,.qfx,.xml"></label>
+      ${this._file ? `<p class="sub">Chosen: ${esc(this._file.name)}</p>` : ""}
+      ${pick("account", "What is it?", [["current", "Current account (bills, spending, income)"], ["savings", "Savings account or pot"], ["loan", "Loan account"]], this._account)}
+      ${this._field("Name for this account (use the same name next time)", "name", this._accountName || "", `maxlength="60"`)}
+      <button class="primary add" data-do="read">${this._reading ? "Reading…" : "Read file"}</button>
+      <p class="sub"><a href="/home_budget_static/import-template.csv" download="home-budget-template.csv" target="_blank">Download the template</a> if your file is not recognised.</p>`;
+    let preview = "";
+    if (p) {
+      const cols = p.columns ? p.columns.map((c, i) => [i, c || `Column ${i + 1}`]) : null;
+      const mapping = (field, label) => pick(`map:${field}`, label, [["", "—"], ...cols], p.mapping?.[field]);
+      const sections = Object.keys(p.sections || {}).filter((k) => k);
+      preview = `<h3>Check before keeping</h3>
+        <p>${esc(p.format)} · ${p.count} lines${p.first ? ` · ${esc(p.first)} to ${esc(p.last)}` : ""}<span class="sub">In ${this._money(p.money_in)} · out ${this._money(p.money_out)}${p.checked ? ` · ${p.checked.agree} of ${p.checked.of} agree with the running balance` : ""}</span></p>
+        ${(p.warnings || []).map((w) => `<div class="alert">⚠ ${esc(w)}</div>`).join("")}
+        <table>${(p.preview || []).map((r) => `<tr><td>${esc(r.date)}<span class="sub">${esc(r.section || "")}</span></td><td>${esc(r.text)}<span class="sub">${esc(r.detail)}</span></td><td class="amt ${r.amount < 0 ? "" : "good"}">${this._money(r.amount)}</td></tr>`).join("")}</table>
+        ${this._fold("import-settings", "Something wrong? Adjust how it is read", "", `
+          ${p.date_order ? pick("date_order", "Date order", [["dmy", "Day, month, year"], ["mdy", "Month, day, year"]], s.date_order || p.date_order) : ""}
+          ${p.decimal ? pick("decimal", "Decimal separator", [[".", "Point: 1,234.56"], [",", "Comma: 1.234,56"]], s.decimal || p.decimal) : ""}
+          <label><input type="checkbox" name="flip" ${s.flip ? "checked" : ""}>Money in and out are the wrong way round</label>
+          ${cols ? mapping("date", "Date column") + mapping("description", "Description column") + mapping("amount", "Amount column") + mapping("debit", "Money out column") + mapping("credit", "Money in column") + mapping("balance", "Balance column") : ""}
+          ${sections.length > 1 ? `<p class="sub">Parts of the file to keep:</p>${sections.map((k) => `<label><input type="checkbox" data-section="${esc(k)}" ${!s.sections || s.sections.includes(k) ? "checked" : ""}>${esc(k)} (${p.sections[k]})</label>`).join("")}` : ""}
+          <button class="add" data-do="read">Read again with these settings</button>`, !p.count || !!(p.warnings || []).length)}
+        <div class="actions"><button data-do="discard">Discard</button><button class="primary" data-do="keep" ${p.count ? "" : "disabled"}>Keep ${p.count} lines</button></div>`;
+    }
+    const groups = [["missing", "Not in your budget"], ["differs", "Different from your budget"], ["loans", "Loans"], ["savings", "Savings"], ["income", "Regular income"], ["everyday", "Everyday spending"], ["unseen", "In your budget but not seen"]];
+    const findings = groups.map(([key, title]) => {
+      const rows = h.findings.filter((f) => f.group === key);
+      if (!rows.length) return "";
+      return this._fold(`found-${key}`, title, `<span class="sub">${rows.length}</span>`, rows.map((f) => `<div class="row"><div class="main"><div class="wrap-text">${esc(f.title)}</div><span class="sub">${esc(f.detail)}</span>
+        <div class="under">${f.form ? `<button class="chip due" data-do="fix" data-id="${f.id}">${f.item?.id ? "Review change" : "Review and add"}</button>` : ""}<button class="chip" data-do="dismiss" data-id="${f.id}">Dismiss</button></div></div></div>`).join(""), key === "missing" || key === "differs");
+    }).join("");
+    const kinds = { current: "Current", savings: "Savings", loan: "Loan" };
+    return `${this._notice ? `<p class="good">${esc(this._notice)}</p>` : ""}${p ? preview : form}
+      ${h.imports.length ? `<h3>What you may have missed</h3>${h.span_months === 1 ? `<p class="sub">Only about one month of current account data. Import 3 to 12 months to find repeating payments reliably.</p>` : ""}
+        ${findings || `<p class="sub">Nothing new found.</p>`}
+        ${h.dismissed ? `<button class="link" data-do="restore">Show ${h.dismissed} dismissed again</button>` : ""}
+        <h3>Imported</h3>${h.imports.map((i) => `<div class="row"><div class="main"><div>${esc(i.name)}</div><span class="sub">${kinds[i.account]} · ${i.count} lines · ${esc(i.first)} to ${esc(i.last)}</span></div><button data-do="forget" data-id="${i.id}">Delete</button></div>`).join("")}` : ""}`;
+  }
+
+  _wireImport() {
+    const root = this.shadowRoot;
+    const file = root.querySelector("input[name=file]");
+    if (file) file.addEventListener("change", () => { this._file = file.files[0] || null; this._settings = {}; this._notice = ""; });
+    const keep = (name, prop) => { const el = root.querySelector(`[name=${name}]`); if (el) el.addEventListener("input", () => { this[prop] = el.value; }); };
+    keep("account", "_account"); keep("name", "_accountName");
+  }
+
+  _readSettings() {
+    const root = this.shadowRoot;
+    if (!this._preview) return this._settings || {};
+    const s = { mapping: {} };
+    for (const name of ["date_order", "decimal"]) { const el = root.querySelector(`[name=${name}]`); if (el) s[name] = el.value; }
+    s.flip = !!root.querySelector("[name=flip]")?.checked;
+    root.querySelectorAll("select[name^='map:']").forEach((el) => { if (el.value !== "") s.mapping[el.name.slice(4)] = Number(el.value); });
+    const boxes = [...root.querySelectorAll("[data-section]")];
+    if (boxes.length) { s.sections = boxes.filter((b) => b.checked).map((b) => b.dataset.section); if ("" in (this._preview.sections || {})) s.sections.push(""); }
+    return s;
+  }
+
+  async _upload(commit) {
+    if (this._reading) return;
+    if (!this._file) { this._error = "Choose a file first."; return this._render(); }
+    if (commit && !(this._accountName || "").trim()) { this._error = "Give the account a name, then keep the lines."; this._preview = null; return this._render(); }
+    this._settings = this._readSettings();
+    const body = new FormData();
+    body.append("file", this._file);
+    body.append("settings", JSON.stringify(this._settings));
+    body.append("account", this._account || "current");
+    body.append("name", this._accountName || "");
+    if (commit) body.append("commit", "1");
+    this._reading = true; this._error = ""; this._notice = ""; this._render();
+    try {
+      const reply = await this._hass.fetchWithAuth("/api/home_budget/import", { method: "POST", body });
+      const result = await reply.json();
+      if (!reply.ok) throw new Error(result.message || "The file could not be read");
+      if (commit) {
+        this._notice = `Kept ${result.imported} lines${result.skipped ? `; ${result.skipped} were already imported` : ""}.`;
+        this._file = null; this._preview = null; this._settings = {};
+        await this._history({});
+      } else this._preview = result;
+    } catch (err) { this._error = err.message; }
+    this._reading = false;
+    this._render();
   }
 
   _holdingForm(item) {
@@ -493,13 +626,13 @@ class HomeBudgetCard extends HTMLElement {
         ${x.assumed ? `<p class="sub warn">Cost or date was assumed. Correct them if you know them.</p>` : ""}
         ${this._field("Date bought", "date", x.date, `type="date" required`)}
         ${this._field("Units", "units", x.units, `type="number" step="any" min="0" inputmode="decimal" required`)}
-        ${this._moneyField("Total paid in euro, with fees", "cost", x.cost, `min="0" required`)}
+        ${this._moneyField(`Total paid in ${this._code()}, with fees`, "cost", x.cost, `min="0" required`)}
         <button type="button" class="remove">Remove this purchase</button></fieldset>`;
     const fields = this._field("Name", "name", i.name, `maxlength="80" required`)
       + this._field("Ticker or ISIN (e.g. VWCE.DE, AAPL, IE00…)", "symbol", i.symbol, `maxlength="20" autocapitalize="characters"`)
-      + `<label>Type<select name="kind">${[["etf", "ETF (exit tax, 8-year rule)"], ["share", "Shares (capital gains tax)"], ["other", "Other (no tax estimate)"]].map(([v, l]) => `<option value="${v}" ${v === (i.kind || "etf") ? "selected" : ""}>${l}</option>`).join("")}</select></label>`
+      + `<label>Type<select name="kind">${(this._data.region.irish ? [["etf", "ETF (exit tax, 8-year rule)"], ["share", "Shares (capital gains tax)"], ["other", "Other (no tax estimate)"]] : [["etf", "ETF"], ["share", "Shares"], ["other", "Other (never taxed in estimate)"]]).map(([v, l]) => `<option value="${v}" ${v === (i.kind || "etf") ? "selected" : ""}>${l}</option>`).join("")}</select></label>`
       + this._field("Shares I hold now", "shares", held, `type="number" step="any" min="0" inputmode="decimal"`)
-      + this._field("Current price per share in euro (optional with a ticker)", "price", shown, `type="number" step="any" min="0" inputmode="decimal"`)
+      + this._field(`Current price per share in ${this._code()} (optional with a ticker)`, "price", shown, `type="number" step="any" min="0" inputmode="decimal"`)
       + `<label><input type="checkbox" name="pin" ${i.manual_price != null ? "checked" : ""}>Always use my price (no automatic updates)</label>`
       + this._moneyField("If shares were added: total paid (optional)", "paid", null, `min="0"`)
       + this._field("If shares were added: date bought (optional)", "bought", "", `type="date"`)
@@ -575,9 +708,13 @@ class HomeBudgetCard extends HTMLElement {
     const day = (label) => this._field(label, "day", i.day, `type="number" min="1" max="31" required`);
     let fields = this._field("Name", "name", i.name, `maxlength="80" required`);
     if (kind === "allowance") {
-      return this._dialog(`${item ? "Edit" : "Add"} everyday estimate`, fields + this._moneyField("Rough amount a month", "amount", i.amount, `min="0" required`),
-        (f) => this._change("save", { kind, item: { ...(item ? { id: item.id } : {}), name: f.namedItem("name").value, amount: toCents(f.namedItem("amount").value) } }),
-        item ? () => this._change("delete", { kind, id: item.id }) : null);
+      const known = item && item.id;
+      return this._dialog(`${known ? "Edit" : "Add"} everyday estimate`, fields + this._moneyField("Rough amount a month", "amount", i.amount, `min="0" required`),
+        async (f) => {
+          await this._change("save", { kind, item: { ...(known ? { id: item.id } : {}), name: f.namedItem("name").value, amount: toCents(f.namedItem("amount").value) } });
+          if (this._tab === "import") await this._history({});
+        },
+        known ? () => this._change("delete", { kind, id: item.id }) : null);
     }
     if (kind === "bill" || kind === "income") {
       const month = this._data.month;
@@ -608,10 +745,11 @@ class HomeBudgetCard extends HTMLElement {
         + this._moneyField("Planned amount each month (optional)", "monthly", i.monthly || null, `min="0"`)
         + this._interestFields(i);
     }
+    const saved = item && item.id;
     const noun = { bill: "bill", income: "income", loan: "loan", savings: "savings" }[kind];
-    this._dialog(`${item ? "Edit" : "Add"} ${noun}`, fields, async (f) => {
+    this._dialog(`${saved ? "Edit" : "Add"} ${noun}`, fields, async (f) => {
       const next = { name: f.name.value };
-      if (item) next.id = item.id;
+      if (saved) next.id = item.id;
       if (kind === "bill" || kind === "income") {
         Object.assign(next, { amount: toCents(f.amount.value), day: Number(f.day.value), every: Number(f.every.value), anchor: f.anchor.value });
         if (kind === "bill" && f.linked.checked) Object.assign(next, { source: "energy", extra: toCents(f.extra.value || 0), export: f.export.checked });
@@ -622,7 +760,8 @@ class HomeBudgetCard extends HTMLElement {
       }
       await this._change("save", { kind, item: next });
       if (f.month_amount) await this._change("set_month_amount", { kind, id: item.id, period: item.period, amount: f.month_amount.value === "" ? null : toCents(f.month_amount.value) });
-    }, item ? () => this._change("delete", { kind, id: item.id }) : null);
+      if (this._tab === "import") await this._history({});
+    }, saved ? () => this._change("delete", { kind, id: item.id }) : null);
   }
 
   _paidSelect(name, value) {

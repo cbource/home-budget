@@ -8,6 +8,11 @@ from __future__ import annotations
 
 from datetime import date
 
+try:
+    from . import region
+except ImportError:  # tests import the modules directly
+    import region
+
 CGT_EXEMPTION = 127_000  # cents
 KINDS = ("etf", "share", "other")
 
@@ -38,6 +43,8 @@ def next_deemed(bought: date, today: date) -> date:
 
 def holding_status(holding: dict, prices: dict, today: date) -> dict:
     quote = prices.get(holding["symbol"], {})
+    if quote.get("base", "EUR") != region.current.currency:
+        quote = {}  # looked up before the currency changed
     manual = holding.get("manual_price")
     price = manual if manual is not None else quote.get("eur")
     lots = []
@@ -45,7 +52,7 @@ def holding_status(holding: dict, prices: dict, today: date) -> dict:
         value = None if price is None else round(lot["units"] * price * 100)
         gain = None if value is None else value - lot["cost"]
         row = {**lot, "value": value, "gain": gain, "deemed": None, "deemed_tax": None}
-        if holding["kind"] == "etf":
+        if holding["kind"] == "etf" and region.current.irish:
             when = next_deemed(date.fromisoformat(lot["date"]), today)
             row["deemed"] = when.isoformat()
             if gain is not None:
@@ -54,7 +61,7 @@ def holding_status(holding: dict, prices: dict, today: date) -> dict:
     cost = sum(lot["cost"] for lot in lots)
     value = None if price is None else sum(lot["value"] for lot in lots)
     exit_tax = 0
-    if holding["kind"] == "etf" and price is not None:
+    if holding["kind"] == "etf" and price is not None and region.current.irish:
         # Losses are not set against gains under exit tax.
         exit_tax = round(sum(max(lot["gain"], 0) for lot in lots) * exit_rate(today))
     upcoming = [lot for lot in lots if lot["deemed"]]
@@ -79,6 +86,15 @@ def holding_status(holding: dict, prices: dict, today: date) -> dict:
 
 def portfolio(holdings: list[dict], today: date) -> dict:
     priced = [h for h in holdings if h["value"] is not None]
+    if not region.current.irish:
+        # A single flat rate on the net gain; no allowances or special rules.
+        taxed = sum(h["gain"] for h in priced if h["kind"] in ("etf", "share"))
+        tax = round(max(taxed, 0) * region.current.gains_tax_rate)
+        return {
+            "cost": sum(h["cost"] for h in priced), "value": sum(h["value"] for h in priced),
+            "gain": sum(h["gain"] for h in priced), "exit_tax": 0, "cgt": 0, "tax": tax,
+            "unpriced": len(holdings) - len(priced), "exit_rate": 0, "cgt_rate": region.current.gains_tax_rate,
+        }
     share_gain = sum(h["gain"] for h in priced if h["kind"] == "share")
     cgt = round(max(share_gain - CGT_EXEMPTION, 0) * cgt_rate(today))
     exit_tax = sum(h["exit_tax"] for h in priced)

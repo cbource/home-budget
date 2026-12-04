@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
-from . import actions, budget
+from . import actions, budget, history
 from .const import CONF_OWNER, DOMAIN
 
 
@@ -22,7 +22,14 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_change)
     websocket_api.async_register_command(hass, ws_refresh)
     websocket_api.async_register_command(hass, ws_simulate)
+    websocket_api.async_register_command(hass, ws_history)
     websocket_api.async_register_command(hass, ws_review)
+
+
+def _view(hass: HomeAssistant, entry) -> dict:
+    view = budget.summarise(entry.runtime_data.data, dt_util.now().date())
+    view["ai"] = actions.ai_info(hass, entry)
+    return view
 
 
 @callback
@@ -46,7 +53,7 @@ async def ws_get(hass: HomeAssistant, connection: websocket_api.ActiveConnection
     if (entry := _entry_for(hass, connection, msg["id"])) is None:
         return
     await actions.async_record_month(hass, entry)
-    connection.send_result(msg["id"], budget.summarise(entry.runtime_data.data, dt_util.now().date()))
+    connection.send_result(msg["id"], _view(hass, entry))
 
 
 @websocket_api.websocket_command(
@@ -74,7 +81,7 @@ async def ws_change(hass: HomeAssistant, connection: websocket_api.ActiveConnect
         await actions.async_refresh_prices(hass, entry)
     if msg["action"] == "save" and msg["args"].get("kind") == "bill":
         await actions.async_record_month(hass, entry)
-    connection.send_result(msg["id"], budget.summarise(runtime.data, today))
+    connection.send_result(msg["id"], _view(hass, entry))
 
 
 @websocket_api.websocket_command({vol.Required("type"): "home_budget/simulate", vol.Required("args"): dict})
@@ -91,13 +98,44 @@ async def ws_simulate(hass: HomeAssistant, connection: websocket_api.ActiveConne
     connection.send_result(msg["id"], result)
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "home_budget/history",
+        vol.Optional("delete"): str,
+        vol.Optional("dismiss"): str,
+        vol.Optional("restore"): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_history(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Imported transactions: list and findings; optionally delete an import or hide a finding."""
+    if (entry := _entry_for(hass, connection, msg["id"])) is None:
+        return
+    await actions.async_apply_region(hass, entry)
+    runtime = entry.runtime_data
+    async with runtime.lock:
+        store = runtime.history
+        if "delete" in msg:
+            store = {**store, "imports": [i for i in store["imports"] if i["id"] != msg["delete"]]}
+        if "dismiss" in msg:
+            store = {**store, "dismissed": [*store["dismissed"], msg["dismiss"]][-500:]}
+        if msg.get("restore"):
+            store = {**store, "dismissed": []}
+        if store is not runtime.history:
+            await runtime.history_store.async_save(store)
+            runtime.history = store
+    today = dt_util.now().date()
+    result = await hass.async_add_executor_job(history.analyse, runtime.history, runtime.data, today)
+    connection.send_result(msg["id"], {**result, "imports": history.listing(runtime.history)})
+
+
 @websocket_api.websocket_command({vol.Required("type"): "home_budget/refresh"})
 @websocket_api.async_response
 async def ws_refresh(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     if (entry := _entry_for(hass, connection, msg["id"])) is None:
         return
     await actions.async_refresh_prices(hass, entry)
-    connection.send_result(msg["id"], budget.summarise(entry.runtime_data.data, dt_util.now().date()))
+    connection.send_result(msg["id"], _view(hass, entry))
 
 
 @websocket_api.websocket_command({vol.Required("type"): "home_budget/review"})
@@ -110,4 +148,4 @@ async def ws_review(hass: HomeAssistant, connection: websocket_api.ActiveConnect
     except HomeAssistantError as err:
         connection.send_error(msg["id"], "review_failed", str(err))
         return
-    connection.send_result(msg["id"], budget.summarise(entry.runtime_data.data, dt_util.now().date()))
+    connection.send_result(msg["id"], _view(hass, entry))

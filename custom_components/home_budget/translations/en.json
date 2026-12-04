@@ -23,13 +23,33 @@
   "options": {
     "step": {
       "init": {
-        "title": "Budget review",
-        "description": "The review is written by a local Ollama AI task. A monthly review runs at 09:00 on the 1st.",
+        "title": "Budget settings",
+        "description": "Currency follows Home Assistant; changing it does not convert amounts already entered. The country sets weekends and bank holidays. Detailed tax estimates exist for Ireland only; elsewhere enter your own flat rates, or leave 0. The review is always calculated by the budget; an AI task only adds comments (optional). A monthly review runs at 09:00 on the 1st.",
         "data": {
-          "ai_task_entity": "Local AI task",
+          "country": "Country",
+          "savings_tax_percent": "Tax on savings interest (ignored for Ireland)",
+          "gains_tax_percent": "Tax on investment gains (ignored for Ireland)",
+          "ai_task_entity": "AI task for comments (optional)",
           "notify_service": "Phone to tell when the monthly review is ready (optional)"
         }
+      },
+      "external": {
+        "title": "Send your budget outside your network?",
+        "description": "**{name}** ({provider}) is not a known local model. Each review, including the monthly one, will send it your budget: item names, amounts, balances and totals. The provider's own terms and charges apply. Go back or close this window to keep your figures local.",
+        "data": {
+          "confirm": "I agree to send my budget figures to this AI"
+        }
+      },
+      "region": {
+        "title": "State or region",
+        "description": "Holidays in {country} vary by region. Choose yours, or leave empty for national holidays only.",
+        "data": {
+          "subdivision": "State, province or region"
+        }
       }
+    },
+    "error": {
+      "not_confirmed": "Tick the box to use this AI, or close the window and choose another."
     }
   }
 }

@@ -13,10 +13,11 @@ import uuid
 from datetime import date
 
 try:
-    from . import insights, investments, workdays
+    from . import insights, investments, region, workdays
 except ImportError:  # tests import the modules directly
     import insights
     import investments
+    import region
     import workdays
 
 SYMBOL = re.compile(r"[A-Z0-9.\-=^]{1,20}")
@@ -346,11 +347,10 @@ def month_extras(view: dict, section: str) -> list[tuple[dict, dict]]:
 # Savings and plan pots earn interest, credited on the 1st for the month just
 # ended, on the balance at that point. "credited" is the month still accruing.
 
-DIRT = 0.33
 
 
 def month_interest(balance: int, item: dict) -> int:
-    kept = 1 - DIRT if item.get("dirt", True) else 1
+    kept = 1 - region.current.savings_tax if item.get("dirt", True) else 1
     return int(balance * item.get("rate", 0) / 1200 * kept + 0.5)
 
 
@@ -633,7 +633,10 @@ def plan_status(stored: dict, today: date) -> dict:
 
 def unit_price(holding: dict, prices: dict) -> float | None:
     manual = holding.get("manual_price")
-    return manual if manual is not None else prices.get(holding["symbol"], {}).get("eur")
+    quote = prices.get(holding["symbol"], {})
+    if quote.get("base", "EUR") != region.current.currency:
+        quote = {}
+    return manual if manual is not None else quote.get("eur")
 
 
 def buy_due(data: dict, today: date) -> None:
@@ -725,6 +728,7 @@ def summarise(data: dict, today: date) -> dict:
         ],
     }
     view["portfolio"] = investments.portfolio(view["holdings"], today)
+    view["region"] = region.current.as_dict()
     bills = [r for r in view["bills"] if r["due_this_month"]]
     incomes = [r for r in view["incomes"] if r["due_this_month"]]
     loans = [r for loan in view["loans"] for r in loan["rows"]]
@@ -1042,7 +1046,7 @@ def set_position(data: dict, holding: dict, item: dict, today: date) -> None:
     price = _number(item.get("price"), "Price")
     if price and holding["symbol"] and holding["manual_price"] is None:
         # A starting point; the next successful lookup replaces it.
-        data["prices"][holding["symbol"]] = {"eur": price, "at": f"{today.isoformat()}T00:00", "typed": True}
+        data["prices"][holding["symbol"]] = {"eur": price, "base": region.current.currency, "at": f"{today.isoformat()}T00:00", "typed": True}
     target = _number(item.get("shares"), "Number of shares")
     if target is None:
         return

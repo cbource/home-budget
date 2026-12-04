@@ -20,8 +20,9 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/cbource/home-budget/issues",
   "requirements": [
-    "holidays>=0.108"
+    "holidays>=0.108",
+    "pypdf>=5.0.0"
   ],
   "single_config_entry": true,
-  "version": "0.7.0"
+  "version": "0.10.0"
 }

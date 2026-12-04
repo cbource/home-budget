@@ -14,16 +14,48 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
-from . import budget, energy, insights, prices
-from .const import AI_PLATFORM, CONF_AI_ENTITY, CONF_NOTIFY
+from . import budget, energy, insights, prices, privacy, region, workdays
+from .const import (
+    CONF_AI_CONSENT,
+    CONF_AI_ENTITY,
+    CONF_COUNTRY,
+    CONF_GAINS_TAX,
+    CONF_NOTIFY,
+    CONF_SAVINGS_TAX,
+    CONF_SUBDIVISION,
+    LOCAL_AI_PLATFORMS,
+)
 
 
 _LOGGER = logging.getLogger(__name__)
 
 
+def region_for(hass: HomeAssistant, entry: ConfigEntry) -> region.Region:
+    """Currency comes from Home Assistant; the country too unless overridden."""
+    options = entry.options
+    country = options.get(CONF_COUNTRY) or hass.config.country or ""
+    subdivision = options.get(CONF_SUBDIVISION) if country == options.get(CONF_COUNTRY) else None
+    return region.Region(
+        country=country,
+        subdivision=subdivision or None,
+        currency=hass.config.currency or "EUR",
+        savings_tax_rate=options.get(CONF_SAVINGS_TAX, 0) / 100,
+        gains_tax_rate=options.get(CONF_GAINS_TAX, 0) / 100,
+    )
+
+
+async def async_apply_region(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    wanted = region_for(hass, entry)
+    if wanted != region.current:
+        region.configure(wanted)
+    # The holiday library imports its country module on first use; do that off the event loop.
+    await hass.async_add_executor_job(workdays.closed_days, dt_util.now().year)
+
+
 async def async_record_month(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Close finished months and refresh this month's record."""
     runtime = entry.runtime_data
+    await async_apply_region(hass, entry)
     usage = {}
     if any(bill.get("source") == "energy" for bill in runtime.data["bills"]):
         try:
@@ -44,11 +76,14 @@ async def async_record_month(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 async def async_refresh_prices(hass: HomeAssistant, entry: ConfigEntry) -> None:
     runtime = entry.runtime_data
+    await async_apply_region(hass, entry)
     symbols = {h["symbol"] for h in runtime.data["holdings"] if h["symbol"] and h["manual_price"] is None}
     if not symbols:
         return
     now = dt_util.now()
-    found = await prices.fetch(async_get_clientsession(hass), symbols, now.isoformat(timespec="minutes"))
+    found = await prices.fetch(
+        async_get_clientsession(hass), symbols, now.isoformat(timespec="minutes"), region.current.currency
+    )
     async with runtime.lock:
         data = copy.deepcopy(runtime.data)
         budget.close_months(data, now.date())
@@ -64,43 +99,84 @@ async def async_refresh_prices(hass: HomeAssistant, entry: ConfigEntry) -> None:
         runtime.data = data
 
 
-async def async_write_review(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    runtime = entry.runtime_data
+def ai_info(hass: HomeAssistant, entry: ConfigEntry) -> dict:
+    """What the card needs to say about the chosen AI, if any."""
     entity_id = entry.options.get(CONF_AI_ENTITY)
     if not entity_id:
-        raise HomeAssistantError("Choose an AI task in the Home Budget integration options first")
+        return {"configured": False}
     registered = er.async_get(hass).async_get(entity_id)
-    if registered is None or registered.platform != AI_PLATFORM:
-        raise HomeAssistantError("Only a local Ollama AI task can be used")
+    state = hass.states.get(entity_id)
+    platform = registered.platform if registered else ""
+    return {
+        "configured": True,
+        "name": state.name if state else entity_id,
+        "external": privacy.is_external(platform, LOCAL_AI_PLATFORMS),
+        "allowed": bool(registered)
+        and privacy.may_send(entity_id, platform, entry.options.get(CONF_AI_CONSENT), LOCAL_AI_PLATFORMS),
+    }
+
+
+async def _async_comments(hass: HomeAssistant, entry: ConfigEntry, view: dict) -> tuple[str, str]:
+    """Ask the chosen model for remarks. Returns (remarks, model name)."""
+    info = ai_info(hass, entry)
+    if not info["allowed"]:
+        raise HomeAssistantError(
+            "That AI task is missing, or is not local and has not been confirmed. Open the integration's Configure options."
+        )
+    try:
+        # Called directly, not as an action, so figures are not put on the event bus.
+        async with asyncio.timeout(240):
+            result = await ai_task.async_generate_data(
+                hass, task_name="budget_review", entity_id=entry.options[CONF_AI_ENTITY], instructions=insights.prompt(view)
+            )
+    except TimeoutError as err:
+        raise HomeAssistantError("The model took too long") from err
+    return insights.comments(str(result.data)), info["name"]
+
+
+async def async_write_review(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Save the calculated review, with remarks from an AI if one is chosen."""
+    runtime = entry.runtime_data
     if runtime.review_lock.locked():
         raise HomeAssistantError("A review is already being written")
     async with runtime.review_lock:
         view = budget.summarise(runtime.data, dt_util.now().date())
-        try:
-            # Called directly, not as an action, so figures are not put on the event bus.
-            async with asyncio.timeout(240):
-                result = await ai_task.async_generate_data(
-                    hass, task_name="budget_review", entity_id=entity_id, instructions=insights.prompt(view)
-                )
-        except TimeoutError as err:
-            raise HomeAssistantError("The local model took too long") from err
-        remarks = insights.comments(str(result.data))
-        text = insights.management(view)
-        if remarks:
-            text += f"\n\nAI comments\n{remarks}"
+        text, by = insights.management(view), None
+        if entry.options.get(CONF_AI_ENTITY):
+            remarks, by = await _async_comments(hass, entry, view)
+            if remarks:
+                text += f"\n\nAI comments\n{remarks}"
         async with runtime.lock:
             data = copy.deepcopy(runtime.data)
             today = dt_util.now().date()
             budget.close_months(data, today)
-            data["review"] = {"text": text[:6000], "created": dt_util.now().isoformat(timespec="minutes")}
+            data["review"] = {"text": text[:6000], "created": dt_util.now().isoformat(timespec="minutes"), "by": by}
             budget.record_month(data, today)
             await runtime.store.async_save(data)
             runtime.data = data
 
 
+async def _async_save_plain_review(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    runtime = entry.runtime_data
+    async with runtime.lock:
+        data = copy.deepcopy(runtime.data)
+        today = dt_util.now().date()
+        budget.close_months(data, today)
+        text = insights.management(budget.summarise(data, today))
+        data["review"] = {"text": text[:6000], "created": dt_util.now().isoformat(timespec="minutes"), "by": None}
+        budget.record_month(data, today)
+        await runtime.store.async_save(data)
+        runtime.data = data
+
+
 async def async_monthly_review(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await async_refresh_prices(hass, entry)
-    await async_write_review(hass, entry)
+    try:
+        await async_write_review(hass, entry)
+    except HomeAssistantError as err:
+        # Still keep the calculated review if the model is unavailable.
+        _LOGGER.warning("Monthly review written without AI comments: %s", err)
+        await _async_save_plain_review(hass, entry)
     service = entry.options.get(CONF_NOTIFY)
     if service and hass.services.has_service("notify", service):
         # No figures in the notification.

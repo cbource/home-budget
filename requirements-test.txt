@@ -1,3 +1,4 @@
 pytest
 holidays>=0.108
 aiohttp
+pypdf>=5.0.0
