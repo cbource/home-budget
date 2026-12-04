@@ -66,3 +66,6 @@ Delete the integration under Devices & services, delete your dashboard, then rem
 pip install -r requirements-test.txt
 pytest
 ```
+
+## Licence
+[MIT](LICENSE)
