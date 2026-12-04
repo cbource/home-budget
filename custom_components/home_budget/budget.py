@@ -21,6 +21,7 @@ except ImportError:  # tests import the modules directly
 
 SYMBOL = re.compile(r"[A-Z0-9.\-=^]{1,20}")
 MAX_LOTS = 600
+MAX_EXTRAS = 200
 FREQUENCIES = (1, 2, 3, 6, 12)
 MAX_CENTS = 100_000_000_000
 LISTS = {"bill": "bills", "income": "incomes", "loan": "loans", "savings": "savings", "plan": "plans", "holding": "holdings", "allowance": "allowances"}
@@ -155,6 +156,12 @@ def loan_status(loan: dict, today: date) -> dict:
     balance = loan["balance"]
     rows = []
     pending_current = False
+    waiting = _unapplied(loan)  # one-off payments not yet in the entered balance
+
+    def pay_extras(by: date) -> None:
+        nonlocal balance
+        while waiting and extra_day(waiting[0]) <= by:
+            balance -= min(waiting.pop(0)["amount"], balance)
 
     def row(period: str, amount: int, paid: bool, manual: bool, locked: bool) -> dict:
         when = pay_date(period, loan["day"])
@@ -177,9 +184,10 @@ def loan_status(loan: dict, today: date) -> dict:
 
     for index in range(counted + 1, now + 1):
         period = month_from_index(index)
+        when = pay_date(period, loan["day"])
+        pay_extras(min(when, today))
         if balance <= 0:
             break
-        when = pay_date(period, loan["day"])
         override = loan.get("overrides", {}).get(period, {}).get("paid")
         due = when <= today
         interest = monthly_interest(balance, loan["rate"])
@@ -194,35 +202,143 @@ def loan_status(loan: dict, today: date) -> dict:
         elif due:
             balance += interest  # missed payment: interest still accrues
 
-    months_left, interest_left = payoff(balance, loan["rate"], loan["payment"])
-    payoff_month = None
-    if months_left:
-        first = now + (0 if pending_current else 1)
-        payoff_month = month_from_index(first + months_left - 1)
+    pay_extras(today)
+
+    first = now + (0 if pending_current or counted < now - 1 else 1)
+    outlook = project(balance, loan["rate"], loan["payment"], loan["day"], first, waiting)
     return {
         **{key: loan[key] for key in ("id", "name", "rate", "payment", "day")},
         "balance": balance,
         "rows": rows,
-        "months_left": months_left,
-        "payoff_month": payoff_month,
-        "interest_left": interest_left,
-        "never_repaid": months_left is None,
+        "extras": extras_view(loan, today),
+        "next_period": month_from_index(first),
+        "months_left": outlook["months"],
+        "payoff_month": outlook["payoff_month"] if balance else None,
+        "interest_left": outlook["interest"],
+        "never_repaid": outlook["months"] is None,
         "entered_balance": loan["balance"],
         "entered_on": loan.get("entered_on"),
     }
 
 
-def payoff(balance: int, rate: float, payment: int) -> tuple[int | None, int | None]:
-    """Months and total interest to clear a balance; (None, None) if never."""
-    months = total = 0
+def project(balance: int, rate: float, payment: int, day: int, first: int, extras: list[dict]) -> dict:
+    """Run a loan forward month by month, with any future one-off payments."""
+    waiting = sorted(extras, key=extra_day)
+    months = interest_total = paid = 0
+    series: list[tuple[str, int]] = []
+    last = None
+    index = first
     while balance > 0:
+        month = month_from_index(index)
+        when = pay_date(month, day)
+        while waiting and extra_day(waiting[0]) <= when and balance:
+            extra = waiting.pop(0)
+            used = min(extra["amount"], balance)
+            balance -= used
+            paid += used
+            last = month_of(extra_day(extra))
+        if balance <= 0:
+            break
         interest = monthly_interest(balance, rate)
-        if payment <= interest or months >= 1200:
-            return None, None
-        balance = max(balance + interest - payment, 0)
-        total += interest
+        if (payment <= interest and not waiting) or months >= 1200:
+            return {"months": None, "interest": None, "paid": None, "payoff_month": None, "series": series}
+        amount = min(payment, balance + interest)
+        balance += interest - amount
+        interest_total += interest
+        paid += amount
         months += 1
-    return months, total
+        last = month
+        series.append((month, balance))
+        index += 1
+    return {"months": months, "interest": interest_total, "paid": paid, "payoff_month": last, "series": series}
+
+
+def simulate(data: dict, args: dict, today: date) -> dict:
+    """Compare a loan as it stands with a different payment and/or a one-off."""
+    loan = _find(data, "loan", args.get("id"))
+    status = loan_status(loan, today)
+    first = month_index(status["next_period"])
+    future = [e for e in _unapplied(loan) if extra_day(e) > today]
+    payment = loan["payment"] if args.get("payment") is None else _cents(args["payment"], "Monthly payment")
+    balance = status["balance"]
+    lump = _cents(args.get("lump") or 0, "One-off payment")
+    new_balance, new_extras = balance, list(future)
+    if lump:
+        try:
+            when = date.fromisoformat(args.get("date") or today.isoformat())
+        except ValueError as err:
+            raise ValueError("Date must look like YYYY-MM-DD") from err
+        if workdays.next_working(when) <= today:
+            new_balance = max(balance - lump, 0)
+        else:
+            new_extras.append({"amount": lump, "date": when.isoformat()})
+    base = project(balance, loan["rate"], loan["payment"], loan["day"], first, future)
+    new = project(new_balance, loan["rate"], payment, loan["day"], first, new_extras)
+
+    def at(run: dict, start: int, years: int) -> int | None:
+        index = years * 12 - 1
+        if index < len(run["series"]):
+            return run["series"][index][1]
+        return 0 if run["months"] is not None else None
+
+    longest = max(len(base["series"]), len(new["series"]))
+    years = [y for y in (1, 2, 3, 5, 10, 15, 20, 25, 30) if (y - 1) * 12 < longest]
+    strip = lambda run: {k: v for k, v in run.items() if k != "series"}  # noqa: E731
+    both = base["months"] is not None and new["months"] is not None
+    return {
+        "balance": balance,
+        "balance_after_one_off": new_balance,
+        "payment": payment,
+        "base": strip(base),
+        "new": strip(new),
+        "months_saved": base["months"] - new["months"] if both else None,
+        "interest_saved": base["interest"] - new["interest"] if both else None,
+        "years": [{"years": y, "base": at(base, balance, y), "new": at(new, new_balance, y)} for y in years],
+    }
+
+
+# --- one-off ("spot") payments ----------------------------------------------
+#
+# Dated payments outside the regular ones: extra off a loan, or into and out of
+# a savings or plan pot. "applied" means the stored balance already holds it.
+
+
+def extra_day(extra: dict) -> date:
+    return workdays.next_working(date.fromisoformat(extra["date"]))
+
+
+def _unapplied(item: dict) -> list[dict]:
+    return sorted((e for e in item.get("extras", []) if not e.get("applied")), key=extra_day)
+
+
+def apply_extras(item: dict, key: str, by: date) -> None:
+    """Move due one-offs into a pot's balance."""
+    for extra in _unapplied(item):
+        if extra_day(extra) > by:
+            break
+        after = max(item[key] + extra["amount"], 0)
+        extra.update(applied=True, moved=after - item[key])
+        item[key] = after
+
+
+def extras_view(item: dict, today: date) -> list[dict]:
+    return [
+        {
+            "id": e["id"], "date": e["date"], "due": extra_day(e).isoformat(), "amount": e["amount"],
+            "budget": e.get("budget", True), "done": extra_day(e) <= today,
+        }
+        for e in sorted(item.get("extras", []), key=extra_day)
+    ]
+
+
+def month_extras(view: dict, section: str) -> list[tuple[dict, dict]]:
+    """(owner, one-off) pairs that count against this month's money."""
+    return [
+        (owner, e)
+        for owner in view[section]
+        for e in owner["extras"]
+        if e["budget"] and e["due"][:7] == view["month"]
+    ]
 
 
 # --- interest on pots --------------------------------------------------------
@@ -320,9 +436,14 @@ def plan_amount(plan: dict, month: str) -> int:
 
 
 def roll_savings(pot: dict, today: date) -> None:
-    """Bring a savings pot up to date: transfers and interest."""
-    accrue(pot, "balance", today, lambda by: transfer(pot, "balance", by, savings_amount))
-    transfer(pot, "balance", today, savings_amount)
+    """Bring a savings pot up to date: transfers, one-offs and interest."""
+
+    def moves(by: date) -> None:
+        transfer(pot, "balance", by, savings_amount)
+        apply_extras(pot, "balance", by)
+
+    accrue(pot, "balance", today, moves)
+    moves(today)
 
 
 def _transfer_fields(item: dict, old: dict | None, today: date) -> dict:
@@ -374,6 +495,7 @@ def savings_status(stored: dict, today: date) -> dict:
         "needed_monthly": needed,
         **_interest_view(pot, pot["balance"]),
         **_transfer_view(pot, month),
+        "extras": extras_view(pot, today),
     }
 
 
@@ -404,12 +526,14 @@ def settle(plan: dict, today: date) -> None:
 
     def leaving(by: date) -> None:
         transfer(plan, "saved", by, plan_amount)
+        apply_extras(plan, "saved", by)
         for payment in sorted(plan["payments"], key=lambda p: p["date"]):
             if not payment.get("settled") and payment_paid(payment, by):
                 _take(plan, payment)
 
     accrue(plan, "saved", today, leaving)
     transfer(plan, "saved", today, plan_amount)
+    apply_extras(plan, "saved", today)
     for payment in sorted(plan["payments"], key=lambda p: p["date"]):
         paid = payment_paid(payment, today)
         if paid and not payment.get("settled"):
@@ -496,6 +620,7 @@ def plan_status(stored: dict, today: date) -> dict:
         "needed_next": needed_next if done else needed,
         **_interest_view(plan, plan["saved"]),
         **_transfer_view(plan, month),
+        "extras": extras_view(plan, today),
     }
 
 
@@ -578,6 +703,8 @@ def _outgoing_keys(view: dict) -> list[tuple[str, int, bool]]:
     for holding in view["holdings"]:
         if holding["recurring"]:
             rows += [(item_key("invest", holding["id"], r["period"], month), r["amount"], r["done"]) for r in holding["recurring"]["rows"]]
+    for section in ("loans", "savings", "plans"):
+        rows += [(f"extra:{e['id']}", e["amount"], e["done"]) for _, e in month_extras(view, section)]
     return rows
 
 
@@ -605,12 +732,14 @@ def summarise(data: dict, today: date) -> dict:
     for plan in view["plans"]:
         plan_rows += [{"month_amount": r["amount"], "paid": r["paid"]} for r in plan["monthly_rows"]]
         plan_rows += [p for p in plan["payments"] if p["due_this_month"]]
-    outgoing = bills + loans + plan_rows
+    loan_extras = [{"month_amount": e["amount"], "paid": e["done"]} for _, e in month_extras(view, "loans")]
+    outgoing = bills + loans + plan_rows + loan_extras
     totals = {
         "income": sum(r["month_amount"] for r in incomes),
         "bills": sum(r["month_amount"] for r in bills),
-        "loan_payments": sum(r["month_amount"] for r in loans + plan_rows),
-        "savings_planned": sum(p["planned"] for p in view["savings"] + view["plans"]),
+        "loan_payments": sum(r["month_amount"] for r in loans + plan_rows + loan_extras),
+        "savings_planned": sum(p["planned"] for p in view["savings"] + view["plans"])
+        + sum(e["amount"] for s in ("savings", "plans") for _, e in month_extras(view, s)),
         "paid": sum(r["month_amount"] for r in outgoing if r["paid"]),
         "to_pay": sum(r["month_amount"] for r in outgoing if not r["paid"]),
         "debt": sum(r["balance"] for r in view["loans"]) + sum(p["owed"] for p in view["plans"]),
@@ -670,6 +799,12 @@ def snapshot(data: dict, today: date) -> dict:
     for holding in view["holdings"]:
         if holding["recurring"]:
             payments += [("Investing", holding["name"], r["due"], r["amount"], r["done"]) for r in holding["recurring"]["rows"]]
+    payments += [("Extra loan payment", o["name"], e["due"], e["amount"], e["done"]) for o, e in month_extras(view, "loans")]
+    payments += [
+        ("One-off saving" if e["amount"] > 0 else "Withdrawal", o["name"], e["due"], e["amount"], e["done"])
+        for s in ("savings", "plans")
+        for o, e in month_extras(view, s)
+    ]
     income = [("Income", r["name"], r["due"], r["month_amount"], r["paid"]) for r in view["incomes"] if r["due_this_month"]]
     keys = ("kind", "name", "due", "amount", "paid")
     review = data.get("review")
@@ -800,6 +935,9 @@ def _build_loan(item: dict, old: dict | None, today: date) -> dict:
         counted = this - 1
         if pay_date(month_from_index(this), day) <= today:
             result["overrides"] = {month_from_index(this): {"paid": False}}
+    # The balance entered now already includes one-offs dated up to today.
+    if old:
+        result["extras"] = [{**e, "applied": e.get("applied") or extra_day(e) <= today} for e in old.get("extras", [])]
     result["counted_through"] = month_from_index(counted)
     if month_of(pay_date(month_from_index(counted), day)) == month_of(today):
         rows = loan_status(old, today)["rows"] if old else []
@@ -825,6 +963,7 @@ def _build_savings(item: dict, old: dict | None, today: date) -> dict:
         "target_date": target_date,
         "monthly": _cents(item.get("monthly", 0), "Monthly amount"),
         "done": old.get("done", {}) if old else {},
+        "extras": old.get("extras", []) if old else [],
         **_interest_fields(item, old, "balance", today),
         **_transfer_fields(item, old, today),
     }
@@ -884,6 +1023,7 @@ def _build_plan(item: dict, old: dict | None, today: date) -> dict:
         "payments": payments,
         "saved": _cents(item.get("saved", 0), "Saved"),
         "done": old.get("done", {}) if old else {},
+        "extras": old.get("extras", []) if old else [],
         **_interest_fields(item, old, "saved", today),
         **_transfer_fields(item, old, today),
     }
@@ -1099,6 +1239,46 @@ def apply(data: dict, action: str, args: dict, today: date) -> dict:
         roll_savings(pot, today)
         balance = pot["balance"] + _cents(args.get("amount"), "Amount", negative=True)
         pot["balance"] = _cents(balance, "Resulting balance")
+
+    elif action in ("add_extra", "delete_extra"):
+        if kind not in ("loan", "savings", "plan"):
+            raise ValueError("Unknown item type")
+        item = _find(data, kind, args.get("id"))
+        key = {"savings": "balance", "plan": "saved"}.get(kind)
+        if kind == "savings":
+            roll_savings(item, today)
+        elif kind == "plan":
+            settle(item, today)
+        extras = item.setdefault("extras", [])
+        if action == "delete_extra":
+            found = [e for e in extras if e["id"] == args.get("extra")]
+            if not found:
+                raise ValueError("Payment not found")
+            extras.remove(found[0])
+            if key and found[0].get("applied"):
+                item[key] = max(item[key] - found[0].get("moved", 0), 0)
+            _unaccount(data, f"extra:{found[0]['id']}")
+        else:
+            amount = _cents(args.get("amount"), "Amount", negative=kind != "loan")
+            if not amount:
+                raise ValueError("Amount must not be zero")
+            try:
+                when = date.fromisoformat(args.get("date") or today.isoformat())
+            except ValueError as err:
+                raise ValueError("Date must look like YYYY-MM-DD") from err
+            if not -400 <= (when - today).days <= 1830:
+                raise ValueError("Date is too far from today")
+            if len(extras) >= MAX_EXTRAS:
+                raise ValueError("Too many one-off payments; delete some old ones")
+            extra = {"id": uuid.uuid4().hex, "date": when.isoformat(), "amount": amount,
+                     "budget": bool(args.get("budget", True)), "applied": False}
+            if key and amount < 0 and extra_day(extra) <= today and item[key] + amount < 0:
+                raise ValueError("That is more than is in this pot")
+            extras.append(extra)
+            if kind == "savings":
+                roll_savings(item, today)
+            elif kind == "plan":
+                settle(item, today)
 
     elif action == "set_payment":
         # A dated payment inside a plan; None goes back to following the date.

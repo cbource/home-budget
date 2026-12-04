@@ -21,6 +21,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_get)
     websocket_api.async_register_command(hass, ws_change)
     websocket_api.async_register_command(hass, ws_refresh)
+    websocket_api.async_register_command(hass, ws_simulate)
     websocket_api.async_register_command(hass, ws_review)
 
 
@@ -74,6 +75,20 @@ async def ws_change(hass: HomeAssistant, connection: websocket_api.ActiveConnect
     if msg["action"] == "save" and msg["args"].get("kind") == "bill":
         await actions.async_record_month(hass, entry)
     connection.send_result(msg["id"], budget.summarise(runtime.data, today))
+
+
+@websocket_api.websocket_command({vol.Required("type"): "home_budget/simulate", vol.Required("args"): dict})
+@websocket_api.async_response
+async def ws_simulate(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Read only: what a loan would look like with different payments."""
+    if (entry := _entry_for(hass, connection, msg["id"])) is None:
+        return
+    try:
+        result = budget.simulate(entry.runtime_data.data, msg["args"], dt_util.now().date())
+    except (ValueError, KeyError, TypeError) as err:
+        connection.send_error(msg["id"], "invalid_format", str(err))
+        return
+    connection.send_result(msg["id"], result)
 
 
 @websocket_api.websocket_command({vol.Required("type"): "home_budget/refresh"})

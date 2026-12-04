@@ -85,6 +85,19 @@ def allocation(view: dict) -> list[dict]:
         if h["recurring"]
         for r in h["recurring"]["rows"]
     ]
+    for rows, sources, verbs in (
+        (pay, ("loans",), (("paid", "due"), ("paid", "due"))),
+        (save, ("savings", "plans"), (("added", "adds"), ("withdrawn", "to withdraw"))),
+    ):
+        for source in sources:
+            for owner in view[source]:
+                for extra in owner["extras"]:
+                    if extra["budget"] and extra["due"][:7] == view["month"]:
+                        past, ahead = verbs[0 if extra["amount"] > 0 else 1]
+                        rows.append({
+                            "label": f"{owner['name']} (one-off)", "amount": extra["amount"],
+                            "note": f"{past if extra['done'] else ahead} {short(extra['due'])}", "done": extra["done"],
+                        })
     sections = [("Bills and payments", pay), ("Put into savings", save), ("Invest", invest)]
     return [{"title": title, "total": sum(r["amount"] for r in rows), "rows": rows} for title, rows in sections if rows]
 

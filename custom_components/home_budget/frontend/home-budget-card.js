@@ -69,6 +69,11 @@ table.summary tr.total td{font-weight:700;font-size:16px;border-bottom-width:2px
 .fold ul{margin:0 0 12px;padding-left:18px;line-height:1.5;font-size:14px}
 .fold .review{border:0;padding:0}
 .fold .add{margin:12px 0 0}
+.under{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0 10px;border-bottom:1px solid var(--divider-color,#ddd)}
+.under .extra{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%}
+button.link{border:0;padding:2px 8px;font-size:13px;color:var(--secondary-text-color,#666)}
+table.compare th{font-size:12px;font-weight:500;color:var(--secondary-text-color,#666);text-align:right;padding:4px 0 4px 8px}
+table.compare td.amt{padding-left:8px;width:auto;text-align:right;white-space:nowrap}
 details{margin:10px 0}
 summary{cursor:pointer;padding:6px 0}
 dialog::backdrop{background:rgba(0,0,0,.5)}
@@ -181,7 +186,7 @@ class HomeBudgetCard extends HTMLElement {
     const upcoming = [
       ...[...d.bills.map((r) => ({ ...r, kind: "bill" })), ...this._loanRows(d)]
         .filter((r) => r.due_this_month && !r.paid).map((r) => [r.due, this._payRow(r, r.kind)]),
-      ...this._planRows(d).filter((r) => !r.paid).map((r) => [r.due, r.html]),
+      ...[...this._planRows(d), ...this._extraRows(d)].filter((r) => !r.paid).map((r) => [r.due, r.html]),
     ].sort((x, y) => x[0].localeCompare(y[0]));
     const asides = d.plans.filter((p) => p.planned && !p.done);
     return `<div class="tiles">
@@ -219,6 +224,17 @@ class HomeBudgetCard extends HTMLElement {
       <h3>Income</h3>${m.income.map((r) => line(r.name, this._date(r.due), r.amount, paid(r, "Received", "Expected"))).join("") || `<p class="sub">None.</p>`}
       <h3>Balances at month end</h3>${m.balances.map((r) => line(r.name, r.kind, r.amount)).join("") || `<p class="sub">None.</p>`}
       ${m.review ? this._fold("past-review", "Saved review", "", `<div class="review">${esc(m.review.text)}</div>`) : ""}`;
+  }
+
+  _extraLines(kind, item) {
+    const upcoming = item.extras.filter((e) => !e.done), past = item.extras.filter((e) => e.done).slice(-4);
+    return [...past, ...upcoming].map((e) => `<div class="extra"><span class="sub">${e.amount < 0 ? "Withdrawal" : "One-off"} ${this._money(Math.abs(e.amount))} · ${esc(this._date(e.due, { day: "numeric", month: "short", year: "numeric" }))}${e.done ? "" : " · planned"}</span>
+      <button class="link" data-do="unspot" data-kind="${kind}" data-id="${item.id}" data-extra="${e.id}" aria-label="Delete this one-off">✕</button></div>`).join("");
+  }
+
+  _extraRows(d) {
+    return d.loans.flatMap((l) => l.extras.filter((e) => e.budget && e.due.slice(0, 7) === d.month).map((e) => ({ paid: e.done, due: e.due, html:
+      `<div class="row"><span class="chip ${e.done ? "paid" : "due"}">${e.done ? "Paid" : "Not paid"}</span><div class="main" data-do="tab" data-id="loans"><div>${esc(l.name)}</div><span class="sub">${esc(this._date(e.due))} · one-off payment</span></div><div class="amt">${this._money(e.amount)}</div></div>` })));
   }
 
   _loanRows(d) {
@@ -272,7 +288,7 @@ class HomeBudgetCard extends HTMLElement {
     const due = d.bills.filter((r) => r.due_this_month), other = d.bills.filter((r) => !r.due_this_month);
     const loans = this._loanRows(d);
     return `${due.map((r) => this._payRow(r, "bill")).join("") || `<p class="sub">No bills due this month.</p>`}
-      ${loans.length || this._planRows(d).length ? `<h3>Loan and plan payments</h3>${loans.map((r) => this._payRow(r, "loan")).join("")}${this._planRows(d).map((r) => r.html).join("")}` : ""}
+      ${loans.length || this._planRows(d).length || this._extraRows(d).length ? `<h3>Loan and plan payments</h3>${loans.map((r) => this._payRow(r, "loan")).join("")}${[...this._planRows(d), ...this._extraRows(d)].map((r) => r.html).join("")}` : ""}
       ${other.length ? `<h3>Later</h3>${other.map((r) => this._payRow(r, "bill")).join("")}` : ""}
       ${this._investRows(d, true)}
       <button class="primary add" data-do="new" data-kind="bill">Add bill</button>`;
@@ -291,7 +307,8 @@ class HomeBudgetCard extends HTMLElement {
       ${d.loans.map((l) => `<div class="row"><div class="main" data-do="edit" data-kind="loan" data-id="${l.id}"><div>${esc(l.name)}</div>
         <span class="sub">${l.rate}% · ${this._money(l.payment)} on day ${l.day}</span>
         <span class="sub ${l.never_repaid ? "warn" : ""}">${l.balance === 0 ? "Paid off" : l.never_repaid ? "Payment does not cover the interest" : `${l.months_left} payments left, ends ${esc(this._date(l.payoff_month, { month: "short", year: "numeric" }))} · ${this._money(l.interest_left)} interest to come`}</span></div>
-        <div class="amt">${this._money(l.balance)}</div></div>`).join("")}
+        <div class="amt">${this._money(l.balance)}</div></div>
+        <div class="under">${this._extraLines("loan", l)}<button class="chip" data-do="spot" data-kind="loan" data-id="${l.id}">+ One-off payment</button><button class="chip" data-do="whatif" data-id="${l.id}">What if…</button></div>`).join("")}
       ${d.plans.length ? `<h3>PCP and payment plans</h3>${d.plans.map((p) => this._planCard(p)).join("")}` : ""}
       <button class="primary add" data-do="new" data-kind="loan">Add loan</button>
       <button class="add" data-do="new" data-kind="pcp">Add car PCP</button>
@@ -329,17 +346,26 @@ class HomeBudgetCard extends HTMLElement {
         ${p.planned || p.done ? `<button class="chip ${p.done ? "paid" : "due"}" data-do="saved" data-id="${p.id}">${p.done ? "Added" : "Add"} ${this._money(p.planned)}</button>` : ""}
         <div class="main" data-do="edit" data-kind="savings" data-id="${p.id}"><div>${esc(p.name)}</div>
         ${p.target ? `<div class="bar"><i style="width:${p.progress * 100}%"></i></div><span class="sub">${Math.round(p.progress * 100)}% of ${this._money(p.target)}${p.target_date ? ` by ${esc(this._date(p.target_date, { month: "short", year: "numeric" }))}` : ""}${p.needed_monthly ? ` · needs ${this._money(p.needed_monthly)} a month` : ""}</span>` : `<span class="sub">General savings</span>`}${this._transferLine(p)}${this._interestLine(p)}</div>
-        <div class="amt">${this._money(p.balance)}</div><button data-do="move" data-id="${p.id}" aria-label="Add or withdraw">±</button></div>`).join("")}
+        <div class="amt">${this._money(p.balance)}</div><button data-do="spot" data-kind="savings" data-id="${p.id}" aria-label="One-off payment in or out">±</button></div>${p.extras.length ? `<div class="under">${this._extraLines("savings", p)}</div>` : ""}`).join("")}
       ${d.plans.length ? `<h3>Saved for PCP and payment plans</h3>${d.plans.map((p) => `<div class="row">${this._asideChip(p)}<div class="main" data-do="edit" data-kind="plan" data-id="${p.id}"><div>${esc(p.name)}</div>
         ${p.to_save_for ? `<div class="bar"><i style="width:${p.progress * 100}%"></i></div>` : ""}
         <span class="sub">${p.to_save_for ? `of ${this._money(p.to_save_for)} still to be paid` : "nothing left to save for"}</span>${this._transferLine(p)}${this._interestLine(p)}</div>
-        <div class="amt">${this._money(p.saved)}</div></div>`).join("")}` : ""}
+        <div class="amt">${this._money(p.saved)}</div><button data-do="spot" data-kind="plan" data-id="${p.id}" aria-label="One-off payment in or out">±</button></div>${p.extras.length ? `<div class="under">${this._extraLines("plan", p)}</div>` : ""}`).join("")}` : ""}
       <button class="primary add" data-do="new" data-kind="savings">Add savings</button>`;
   }
 
   _list(kind) { return this._data[{ bill: "bills", income: "incomes", loan: "loans", savings: "savings", plan: "plans", holding: "holdings", allowance: "allowances" }[kind]]; }
 
-  _action({ do: what, kind, id, payment, period }) {
+  _action({ do: what, kind, id, payment, period, extra, sure }) {
+    if (what === "tab") { this._tab = id; return this._render(); }
+    if (what === "spot") return this._spotForm(kind, this._list(kind).find((r) => r.id === id));
+    if (what === "whatif") return this._whatIf(this._list("loan").find((r) => r.id === id));
+    if (what === "unspot") {
+      const key = `${id}:${extra}`;
+      if (this._confirm !== key) { this._confirm = key; const el = this.shadowRoot.querySelector(`[data-extra="${extra}"]`); el.textContent = "Tap again to delete"; return; }
+      this._confirm = null;
+      return this._quick("delete_extra", { kind, id, extra });
+    }
     if (what === "new") return kind === "pcp" || kind === "instalments" ? this._planForm(kind) : kind === "holding" ? this._holdingForm() : this._form(kind);
     if (what === "refresh") return this._slow("refresh", "_refreshing");
     if (what === "review") return this._slow("review", "_writing");
@@ -353,7 +379,6 @@ class HomeBudgetCard extends HTMLElement {
     }
     if (what === "account") return this._accountForm();
     if (what === "saved") return this._quick("savings_done", { id, done: !this._list("savings").find((p) => p.id === id).done });
-    if (what === "move") return this._moveForm(this._list("savings").find((p) => p.id === id));
     const list = this._list(kind);
     const item = list.find((r) => r.id === id && r.period === period) || list.find((r) => r.id === id);
     if (what === "edit") {
@@ -650,10 +675,63 @@ class HomeBudgetCard extends HTMLElement {
       (f) => this._change("set_account", { balance: toCents(f.balance.value) }));
   }
 
-  _moveForm(pot) {
-    this._dialog(pot.name, `<label>Type<select name="sign"><option value="1">Add money</option><option value="-1">Withdraw money</option></select></label>`
-      + this._moneyField("Amount", "amount", null, `min="0.01" required`),
-      (f) => this._change("savings_move", { id: pot.id, amount: Number(f.sign.value) * toCents(f.amount.value) }));
+  _spotForm(kind, item) {
+    const loan = kind === "loan";
+    const fields = (loan ? "" : `<label>Type<select name="sign"><option value="1">Add money</option><option value="-1">Withdraw money</option></select></label>`)
+      + this._moneyField("Amount", "amount", null, `min="0.01" required`)
+      + this._field("Date (can be in the future)", "date", this._data.today, `type="date" required`)
+      + `<label><input type="checkbox" name="budget" checked>Counts against this month's money</label>
+         <p class="sub">${loan ? "Untick if it does not come from this month's income. Do not add a payment your entered balance already includes." : "Untick if it is moved from other savings or a windfall."}</p>`;
+    this._dialog(`${loan ? "Extra payment" : "One-off"}: ${item.name}`, fields, (f) => this._change("add_extra", {
+      kind, id: item.id, amount: (loan ? 1 : Number(f.sign.value)) * toCents(f.amount.value), date: f.date.value, budget: f.budget.checked,
+    }));
+  }
+
+  _whatIf(loan) {
+    const dlg = document.createElement("dialog");
+    dlg.innerHTML = `<form><h2>What if: ${esc(loan.name)}</h2><p class="sub">${this._money(loan.balance)} owed at ${loan.rate}%. Nothing here is saved.</p>
+      ${this._moneyField("Monthly payment", "payment", loan.payment, `min="0"`)}
+      ${this._moneyField("One-off payment (optional)", "lump", null, `min="0"`)}
+      ${this._field("Date of the one-off", "date", this._data.today, `type="date"`)}
+      <div class="result"></div>
+      <p class="sub">Assumes interest monthly and that extra payments shorten the term. Ask your lender about early repayment charges, especially on a fixed rate.</p>
+      <div class="actions"><button type="button" class="cancel">Close</button></div></form>`;
+    this.shadowRoot.querySelector(".wrap").append(dlg);
+    const close = () => { dlg.remove(); this._render(); };
+    dlg.querySelector(".cancel").addEventListener("click", close);
+    dlg.addEventListener("cancel", (ev) => { ev.preventDefault(); close(); });
+    const form = dlg.querySelector("form"), out = dlg.querySelector(".result");
+    let timer, latest = 0;
+    const run = async () => {
+      const mine = ++latest, f = form.elements;
+      try {
+        const r = await this._hass.callWS({ type: "home_budget/simulate", args: {
+          id: loan.id, payment: f.payment.value === "" ? null : toCents(f.payment.value), lump: toCents(f.lump.value || 0), date: f.date.value || null } });
+        if (mine === latest) out.innerHTML = this._whatIfResult(r);
+      } catch (err) { if (mine === latest) out.innerHTML = `<p class="error">${esc(err.message)}</p>`; }
+    };
+    form.addEventListener("submit", (ev) => { ev.preventDefault(); run(); });
+    form.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(run, 350); });
+    dlg.showModal();
+    run();
+  }
+
+  _whatIfResult(r) {
+    const month = (m) => (m ? this._date(m, { month: "short", year: "numeric" }) : "–");
+    const money = (c) => (c === null ? "–" : this._money(c));
+    const row = (label, a, b) => `<tr><td>${label}</td><td class="amt">${a}</td><td class="amt">${b}</td></tr>`;
+    const never = (x) => (x.months === null ? "never" : `${x.months}`);
+    let headline = "";
+    if (r.new.months === null) headline = `<p class="warn">That payment does not cover the interest.</p>`;
+    else if (r.base.months === null) headline = `<p class="good">This would pay the loan off by ${esc(month(r.new.payoff_month))}.</p>`;
+    else if (r.months_saved || r.interest_saved) headline = `<p class="${r.interest_saved >= 0 ? "good" : "warn"}"><b>${r.months_saved >= 0 ? `${r.months_saved} months sooner` : `${-r.months_saved} months longer`}</b> · ${r.interest_saved >= 0 ? `${money(r.interest_saved)} less interest` : `${money(-r.interest_saved)} more interest`}</p>`;
+    else headline = `<p class="sub">Change the payment or add a one-off to compare.</p>`;
+    return `${headline}<table class="compare"><tr><th></th><th>Now</th><th>What if</th></tr>
+      ${row("Paid off", esc(month(r.base.payoff_month)), esc(month(r.new.payoff_month)))}
+      ${row("Payments left", never(r.base), never(r.new))}
+      ${row("Interest to come", money(r.base.interest), money(r.new.interest))}
+      ${row("Owed today", money(r.balance), money(r.balance_after_one_off))}
+      ${r.years.map((y) => row(`Owed in ${y.years} year${y.years > 1 ? "s" : ""}`, money(y.base), money(y.new))).join("")}</table>`;
   }
 }
 
