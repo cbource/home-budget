@@ -46,15 +46,17 @@ def allocation(view: dict) -> list[dict]:
     state = lambda row, done, waiting: f"{done if row['paid'] else waiting} {short(row['due'])}"  # noqa: E731
 
     pay = [
-        {"label": r["name"], "amount": r["month_amount"], "note": state(r, "paid", "due"), "done": r["paid"]}
+        {"label": r["name"], "amount": r["month_amount"],
+         "note": state(r, "paid", "due") + (f"; from {r['pocket_name']}" if r.get("pocket_name") else ""), "done": r["paid"]}
         for r in view["bills"]
         if r["due_this_month"]
     ]
+    source = lambda owner: f"; from {owner['pocket_name']}" if owner.get("pocket_name") else ""  # noqa: E731
     for loan in view["loans"]:
-        pay += [{"label": loan["name"], "amount": r["month_amount"], "note": state(r, "paid", "due"), "done": r["paid"]} for r in loan["rows"]]
+        pay += [{"label": loan["name"], "amount": r["month_amount"], "note": state(r, "paid", "due") + source(loan), "done": r["paid"]} for r in loan["rows"]]
     for plan in view["plans"]:
         pay += [
-            {"label": plan["name"], "amount": r["amount"], "note": state(r, "paid", "due"), "done": r["paid"]} for r in plan["monthly_rows"]
+            {"label": plan["name"], "amount": r["amount"], "note": state(r, "paid", "due") + source(plan), "done": r["paid"]} for r in plan["monthly_rows"]
         ]
         pay += [
             {"label": f"{plan['name']} (not covered by its savings)", "amount": r["month_amount"], "note": state(r, "paid", "due"), "done": r["paid"]}
@@ -214,11 +216,19 @@ def checks(view: dict, history: dict) -> list[dict]:
         out.append(("info", "No everyday spending estimates yet. Add them on the Income tab to see what is truly spare."))
     elif view["income_plan"]["spare"] < 0:
         out.append(("warn", f"With your everyday spending estimates, this month is {euro(-view['income_plan']['spare'])} short."))
+    for pocket in view.get("pockets", []):
+        if pocket["lowest"] and pocket["lowest"]["short"]:
+            out.append(("warn", f"{pocket['name']} is expected to run short by {euro(pocket['lowest']['short'])} around {nice(pocket['lowest']['date'])}."))
+        if pocket["gap"] is not None and pocket["gap"] < 0:
+            out.append(("warn", f"{pocket['name']}: the monthly top-up is {euro(-pocket['gap'])} less than its payments need ({euro(pocket['need'])} a month)."))
+        elif pocket["topup"] == 0 and pocket["need"]:
+            out.append(("info", f"{pocket['name']} has payments worth {euro(pocket['need'])} a month but no top-up entered."))
     account = view["account"]
     if account and account["stale"]:
         out.append(("info", "The bank balance is from an earlier month. Update it."))
     elif account and account["free"] < 0:
-        out.append(("warn", f"The bank balance is {euro(-account['free'])} short of what still has to leave this month."))
+        until = f"your next income on {nice(account['until'])}" if account["until"] else "the end of this month"
+        out.append(("warn", f"The bank balance is {euro(-account['free'])} short of what has to leave before {until}."))
     for loan in view["loans"]:
         if loan["never_repaid"]:
             out.append(("warn", f"{loan['name']}: the payment does not cover the interest."))

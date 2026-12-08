@@ -13,10 +13,12 @@ Uses your Home Assistant country and currency. The interface is English. Screens
 
 ## What it does
 - **Bills:** paid or not paid from today's date, reset monthly; every 1, 2, 3, 6 or 12 months; per-month overrides.
+- **Free until your next income:** your balance minus what has to leave before the next pay arrives.
 - **Working days:** payments move to your country's next banking day, income to the previous one.
 - **Loans:** balance rolls forward with monthly interest; edit any time to correct it; one-off extra payments.
 - **What if:** see how a different monthly payment or a one-off changes a loan's end date and interest.
 - **Car PCP and instalment plans:** payments left, balloon or instalments, and a savings pot for each.
+- **Pockets:** accounts or pots that pay things, for example a bills pocket you top up monthly. Choose "Paid from" on a bill, loan or PCP; the pocket shows what its payments need each month, a suggested top-up, and from the balance you enter, the lowest point it reaches this month and any shortfall.
 - **Savings:** general pots and goals, interest (optionally less tax), automatic monthly transfer, one-off money in or out.
 - **ETFs and shares:** by ticker or ISIN, or just shares held and today's price; monthly investing; rough tax estimate.
 - **Review:** where the month's money goes, calculated by the card, with optional short comments from an AI task of your choice, or none.

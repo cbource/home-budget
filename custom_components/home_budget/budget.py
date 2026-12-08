@@ -10,7 +10,7 @@ import calendar
 import copy
 import re
 import uuid
-from datetime import date
+from datetime import date, timedelta
 
 try:
     from . import insights, investments, region, workdays
@@ -23,15 +23,16 @@ except ImportError:  # tests import the modules directly
 SYMBOL = re.compile(r"[A-Z0-9.\-=^]{1,20}")
 MAX_LOTS = 600
 MAX_EXTRAS = 200
+MAX_POCKETS = 20
 FREQUENCIES = (1, 2, 3, 6, 12)
 MAX_CENTS = 100_000_000_000
-LISTS = {"bill": "bills", "income": "incomes", "loan": "loans", "savings": "savings", "plan": "plans", "holding": "holdings", "allowance": "allowances"}
+LISTS = {"bill": "bills", "income": "incomes", "loan": "loans", "savings": "savings", "plan": "plans", "holding": "holdings", "allowance": "allowances", "pocket": "pockets"}
 PLAN_TYPES = ("pcp", "instalments")
 MAX_PAYMENTS = 24
 
 
 def empty_data() -> dict:
-    return {"bills": [], "incomes": [], "loans": [], "savings": [], "plans": [], "holdings": [], "allowances": [], "prices": {}, "months": {}, "energy": {}, "review": None, "account": None}
+    return {"bills": [], "incomes": [], "loans": [], "savings": [], "plans": [], "holdings": [], "allowances": [], "pockets": [], "prices": {}, "months": {}, "energy": {}, "review": None, "account": None}
 
 
 # --- dates -----------------------------------------------------------------
@@ -103,6 +104,7 @@ def occurrences(item: dict, today: date, income: bool = False, data: dict | None
         estimate = energy_estimate(data, item, period, today) if data and item.get("source") == "energy" else None
         usual = estimate[0] if estimate else item["amount"]
         return {
+            "pocket": item.get("pocket"),
             "source": item.get("source", ""),
             "extra": item.get("extra", 0),
             "export": item.get("export", True),
@@ -209,6 +211,7 @@ def loan_status(loan: dict, today: date) -> dict:
     outlook = project(balance, loan["rate"], loan["payment"], loan["day"], first, waiting)
     return {
         **{key: loan[key] for key in ("id", "name", "rate", "payment", "day")},
+        "pocket": loan.get("pocket"),
         "balance": balance,
         "rows": rows,
         "extras": extras_view(loan, today),
@@ -608,6 +611,7 @@ def plan_status(stored: dict, today: date) -> dict:
     unpaid = sum(row["amount"] for row in rows if not row["paid"])
     return {
         **{key: plan[key] for key in ("id", "name", "type", "monthly", "day", "last_month")},
+        "pocket": plan.get("pocket"),
         "monthly_rows": monthly_rows,
         "months_left": months_left,
         "payments": rows,
@@ -622,6 +626,76 @@ def plan_status(stored: dict, today: date) -> dict:
         **_transfer_view(plan, month),
         "extras": extras_view(plan, today),
     }
+
+
+# --- pockets: accounts that pay bills -----------------------------------------
+#
+# A pocket holds money for bills and is topped up monthly. Bills assigned to it
+# leave the pocket, not the main account; the top-up leaves the main account.
+
+
+def pocket_status(pocket: dict, payments: list[dict], today: date) -> dict:
+    month = month_of(today)
+    mine = [r for r in payments if r.get("pocket") == pocket["id"]]
+    by_bill: dict[str, list[dict]] = {}
+    for row in mine:
+        by_bill.setdefault(row["id"], []).append(row)
+    shares = []
+    for rows in by_bill.values():
+        average = sum(r["month_amount"] for r in rows) // len(rows)
+        shares.append({"id": rows[0]["id"], "name": rows[0]["name"], "every": rows[0]["every"], "amount": average,
+                       "share": -(-average // rows[0]["every"])})
+    need = sum(s["share"] for s in shares)
+    due = [r for r in mine if r["due_this_month"]]
+    topup = pocket.get("topup", 0)
+    topup_date = transfer_date(month, pocket["topup_day"]).isoformat() if topup and pocket.get("topup_day") else None
+
+    balance, start = pocket.get("balance"), pocket.get("balance_date")
+    stale = balance is not None and (start is None or start[:7] != month)
+    events: list[tuple] = []
+    points: list[dict] = []
+    lowest = None
+    if balance is not None and not stale:
+        for row in due:
+            if row["paid"] and row["due"] <= start:
+                continue  # already out of the balance that was entered
+            when = row["due"] if row["paid"] else max(row["due"], today.isoformat())
+            events.append((when, 1, row["name"], -row["month_amount"]))
+        if topup_date and topup_date > start:
+            events.append((topup_date, 0, "Top-up", topup))
+        running = balance
+        for when, _, label, amount in sorted(events):
+            running += amount
+            points.append({"date": when, "label": label, "amount": amount, "balance": running})
+        low = min([{"date": start, "label": "Balance entered", "balance": balance}, *points], key=lambda p: p["balance"])
+        lowest = {"date": low["date"], "balance": low["balance"], "short": max(-low["balance"], 0)}
+    return {
+        "id": pocket["id"], "name": pocket["name"], "balance": balance, "balance_date": start, "stale": stale,
+        "topup": topup, "topup_day": pocket.get("topup_day", 0), "topup_date": topup_date,
+        "bills": shares, "need": need, "suggested": -(-need // 100) * 100 if need else 0,
+        "gap": topup - need if topup else None, "due_total": sum(r["month_amount"] for r in due),
+        "events": points, "lowest": lowest, "end": points[-1]["balance"] if points else balance if lowest else None,
+    }
+
+
+def pocket_payments(view: dict) -> list[dict]:
+    """Everything a pocket can pay as uniform rows: bills, loan payments and monthly PCP payments."""
+    rows = list(view["bills"])
+    steady = lambda owner, amount, kind: {  # noqa: E731
+        "id": owner["id"], "name": owner["name"], "every": 1, "pocket": owner["pocket"], "kind": kind,
+        "month_amount": amount, "due": None, "paid": False, "due_this_month": False,
+    }
+    for loan in view["loans"]:
+        if not loan["pocket"]:
+            continue
+        found = [{**steady(loan, r["month_amount"], "loan"), "due": r["due"], "paid": r["paid"], "due_this_month": True} for r in loan["rows"]]
+        rows += found or ([steady(loan, loan["payment"], "loan")] if loan["balance"] > 0 else [])
+    for plan in view["plans"]:
+        if not plan["pocket"] or not plan["monthly"]:
+            continue
+        found = [{**steady(plan, r["amount"], "pcp"), "due": r["due"], "paid": r["paid"], "due_this_month": True} for r in plan["monthly_rows"]]
+        rows += found or ([steady(plan, plan["monthly"], "pcp")] if plan["months_left"] else [])
+    return rows
 
 
 # --- recurring investing ----------------------------------------------------
@@ -687,27 +761,36 @@ def item_key(kind: str, item_id: str, period: str, month: str) -> str:
     return f"{kind}:{item_id}" if period == month else f"{kind}:{item_id}:{period}"
 
 
-def _outgoing_keys(view: dict) -> list[tuple[str, int, bool]]:
-    """(key, amount, gone) for everything leaving the account this month."""
+def _outgoing_keys(view: dict) -> list[tuple[str, int, bool, str]]:
+    """(key, amount, gone, date) for everything leaving the account this month."""
     month = view["month"]
+    year, number = (int(part) for part in month.split("-"))
+    end = date(year, number, calendar.monthrange(year, number)[1]).isoformat()  # undated plans count at month end
     rows = [
-        (item_key("bill", r["id"], r["period"], month), r["month_amount"], r["paid"])
+        (item_key("bill", r["id"], r["period"], month), r["month_amount"], r["paid"], r["due"])
         for r in view["bills"]
-        if r["due_this_month"]
+        if r["due_this_month"] and not r.get("pocket")
+    ]
+    rows += [
+        (f"pocket:{p['id']}", p["topup"], p["topup_date"] <= view["today"], p["topup_date"])
+        for p in view.get("pockets", [])
+        if p["topup_date"] and p["topup_date"][:7] == view["month"]
     ]
     for loan in view["loans"]:
-        rows += [(item_key("loan", loan["id"], r["period"], month), r["month_amount"], r["paid"]) for r in loan["rows"]]
-    rows += [(f"savings:{pot['id']}", pot["planned"], pot["done"]) for pot in view["savings"] if pot["planned"]]
+        if not loan["pocket"]:
+            rows += [(item_key("loan", loan["id"], r["period"], month), r["month_amount"], r["paid"], r["due"]) for r in loan["rows"]]
+    rows += [(f"savings:{pot['id']}", pot["planned"], pot["done"], pot["save_date"] or end) for pot in view["savings"] if pot["planned"]]
     for plan in view["plans"]:
-        rows += [(item_key("plan", plan["id"], r["period"], month), r["amount"], r["paid"]) for r in plan["monthly_rows"]]
-        rows += [(f"due:{p['id']}", p["month_amount"], p["paid"]) for p in plan["payments"] if p["due_this_month"]]
+        if not plan["pocket"]:
+            rows += [(item_key("plan", plan["id"], r["period"], month), r["amount"], r["paid"], r["due"]) for r in plan["monthly_rows"]]
+        rows += [(f"due:{p['id']}", p["month_amount"], p["paid"], p["due"]) for p in plan["payments"] if p["due_this_month"]]
         if plan["planned"]:
-            rows.append((f"aside:{plan['id']}", plan["planned"], plan["done"]))
+            rows.append((f"aside:{plan['id']}", plan["planned"], plan["done"], plan["save_date"] or end))
     for holding in view["holdings"]:
         if holding["recurring"]:
-            rows += [(item_key("invest", holding["id"], r["period"], month), r["amount"], r["done"]) for r in holding["recurring"]["rows"]]
+            rows += [(item_key("invest", holding["id"], r["period"], month), r["amount"], r["done"], r["due"]) for r in holding["recurring"]["rows"]]
     for section in ("loans", "savings", "plans"):
-        rows += [(f"extra:{e['id']}", e["amount"], e["done"]) for _, e in month_extras(view, section)]
+        rows += [(f"extra:{e['id']}", e["amount"], e["done"], e["due"]) for _, e in month_extras(view, section)]
     return rows
 
 
@@ -728,6 +811,10 @@ def summarise(data: dict, today: date) -> dict:
         ],
     }
     view["portfolio"] = investments.portfolio(view["holdings"], today)
+    names = {p["id"]: p["name"] for p in data["pockets"]}
+    for row in [*view["bills"], *view["loans"], *view["plans"]]:
+        row["pocket_name"] = names.get(row["pocket"])
+    view["pockets"] = [pocket_status(p, pocket_payments(view), today) for p in data["pockets"]]
     view["region"] = region.current.as_dict()
     bills = [r for r in view["bills"] if r["due_this_month"]]
     incomes = [r for r in view["incomes"] if r["due_this_month"]]
@@ -761,7 +848,16 @@ def summarise(data: dict, today: date) -> dict:
     if account:
         stale = account["date"][:7] != month
         accounted = set(account["accounted"])
-        due = sum(amount for key, amount, gone in _outgoing_keys(view) if not (gone and key in accounted))
+        owed = [(amount, when) for key, amount, gone, when in _outgoing_keys(view) if not (gone and key in accounted)]
+        due = sum(amount for amount, _ in owed)
+        # Free money looks only as far as the next income (or the end of this month),
+        # because pay arriving before a later payment is what covers that payment.
+        following = sorted(max(r["due"], view["today"]) for r in view["incomes"] if not r["paid"])
+        year, number = (int(part) for part in month.split("-"))
+        month_end = date(year, number, calendar.monthrange(year, number)[1])
+        horizon = (month_end + timedelta(days=1)).isoformat()
+        until = following[0] if following and following[0] < horizon else None
+        before = sum(amount for amount, when in owed if when < (until or horizon))
         incoming = sum(
             r["month_amount"]
             for r in incomes
@@ -772,7 +868,9 @@ def summarise(data: dict, today: date) -> dict:
             "date": account["date"],
             "stale": stale,
             "still_to_leave": None if stale else due,
-            "free": None if stale else account["balance"] - due,
+            "before_income": None if stale else before,
+            "until": None if stale else until,
+            "free": None if stale else account["balance"] - before,
             "income_to_come": None if stale else incoming,
         }
     view["past"] = {key: value for key, value in data["months"].items() if key < month}
@@ -1146,6 +1244,22 @@ def _build_holding(item: dict, old: dict | None, today: date) -> dict:
     }
 
 
+def _build_pocket(item: dict, old: dict | None, today: date) -> dict:
+    """A pocket's balance is as of the day it was entered; an unchanged balance keeps its date."""
+    balance = item.get("balance")
+    if balance is not None:
+        balance = _cents(balance, "Balance")
+    topup = _cents(item.get("topup") or 0, "Monthly top-up")
+    when = None
+    if balance is not None:
+        keep = old and old.get("balance") == balance and old.get("balance_date")
+        when = old["balance_date"] if keep else today.isoformat()
+    return {
+        "name": _name(item.get("name")), "balance": balance, "balance_date": when,
+        "topup": topup, "topup_day": _day(item.get("topup_day")) if topup else 0,
+    }
+
+
 def _build_allowance(item: dict, old: dict | None, today: date) -> dict:
     """A monthly estimate for everyday spending that is not tracked item by item."""
     return {"name": _name(item.get("name")), "amount": _cents(item.get("amount"), "Amount")}
@@ -1159,6 +1273,7 @@ BUILDERS = {
     "plan": _build_plan,
     "holding": _build_holding,
     "allowance": _build_allowance,
+    "pocket": _build_pocket,
 }
 
 
@@ -1190,6 +1305,15 @@ def apply(data: dict, action: str, args: dict, today: date) -> dict:
         new = {"id": old["id"] if old else uuid.uuid4().hex, **BUILDERS[kind](item, old, today)}
         if kind == "holding":
             set_position(data, new, item, today)
+        if kind in ("bill", "loan", "plan"):
+            pocket = item.get("pocket") or None
+            if pocket and not any(p["id"] == pocket for p in data["pockets"]):
+                raise ValueError("Unknown pocket")
+            if kind == "plan" and new.get("type") != "pcp":
+                pocket = None  # only a monthly PCP payment can come from a pocket
+            new["pocket"] = pocket
+        if kind == "pocket" and not old and len(data["pockets"]) >= MAX_POCKETS:
+            raise ValueError("Too many pockets")
         rows = data[LISTS[kind]]
         if old:
             rows[rows.index(old)] = new
@@ -1199,6 +1323,10 @@ def apply(data: dict, action: str, args: dict, today: date) -> dict:
     elif action == "delete":
         item = _find(data, kind, args.get("id"))
         data[LISTS[kind]].remove(item)
+        if kind == "pocket":
+            for owner in (*data["bills"], *data["loans"], *data["plans"]):
+                if owner.get("pocket") == item["id"]:
+                    owner["pocket"] = None
 
     elif action == "set_paid":
         # paid: True / False, or None to go back to following the date
@@ -1317,13 +1445,18 @@ def apply(data: dict, action: str, args: dict, today: date) -> dict:
             plan["saved"] += amount
             done[month] = amount
 
+    elif action == "pocket_balance":
+        pocket = _find(data, "pocket", args.get("id"))
+        pocket["balance"] = _cents(args.get("balance"), "Balance")
+        pocket["balance_date"] = today.isoformat()
+
     elif action == "set_account":
         if args.get("balance") is None:
             data["account"] = None
         else:
             balance = _cents(args["balance"], "Balance", negative=True)
             view = summarise(data, today)
-            accounted = [key for key, _, gone in _outgoing_keys(view) if gone]
+            accounted = [key for key, _, gone, _when in _outgoing_keys(view) if gone]
             accounted += [
                 item_key("income", r["id"], r["period"], month)
                 for r in view["incomes"]
