@@ -11,16 +11,14 @@ Uses your Home Assistant country and currency. The interface is English.
 
 <p>
 <img src="docs/desktop-overview.png" alt="Overview on a wide screen, made-up figures" width="620">
-<img src="docs/phone-overview.png" alt="Overview on a phone, made-up figures" width="200">
-<img src="docs/phone-dark.png" alt="Dark mode on a phone, made-up figures" width="200">
-</p>
-<p>
+<img src="docs/desktop-forecast.png" alt="A planned future month, made-up figures" width="620">
 <img src="docs/desktop-accounts.png" alt="Account projection and transfers, made-up figures" width="410">
 <img src="docs/desktop-plan.png" alt="Goal planner, made-up figures" width="410">
-<img src="docs/phone-loans.png" alt="Loans and a credit card on a phone, made-up figures" width="200">
 </p>
 <p>
-<img src="docs/desktop-forecast.png" alt="A planned future month, made-up figures" width="620">
+<img src="docs/phone-overview.png" alt="Overview on a phone, made-up figures" width="200">
+<img src="docs/phone-dark.png" alt="Dark mode on a phone, made-up figures" width="200">
+<img src="docs/phone-loans.png" alt="Loans and a credit card on a phone, made-up figures" width="200">
 </p>
 
 The card adapts to the screen: a side menu on desktop and tablets, a bottom tab bar on phones, and light or dark to match your Home Assistant theme. Screenshots use made-up data.
