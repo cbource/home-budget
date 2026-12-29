@@ -652,7 +652,7 @@ class HomeBudgetCard extends HTMLElement {
       : r.due_this_month
         ? `<button class="chip ${r.paid ? "paid" : "due"}" data-do="toggle" data-kind="${kind}" data-id="${r.id}" data-period="${r.period}">${label}${r.manual ? " ✎" : ""}</button>`
         : `<span class="chip sub">Not this month</span>`;
-    const detail = [this._date(r.due, { weekday: "short", day: "numeric", month: "short" }), r.moved ? "moved to a working day" : "", r.pocket_name ? `from ${r.pocket_name}` : "", kind === "loan" ? "Loan" : inbound ? "from another budget" : r.every > 1 ? FREQ[r.every] : "", transfer ? `to ${this._payload.budgets.find((b) => b.id === r.to_budget)?.name || "another budget"}` : "", r.amount_changed ? "amount changed this month" : "", r.estimate || ""].filter(Boolean).join(" · ");
+    const detail = [this._date(r.due, { weekday: "short", day: "numeric", month: "short" }), r.moved ? "moved to a working day" : "", r.pocket_name ? `from ${r.pocket_name}` : "", kind === "loan" ? (r.card ? "Credit card" : "Loan") : inbound ? "from another budget" : r.every > 1 ? FREQ[r.every] : "", transfer ? `to ${this._payload.budgets.find((b) => b.id === r.to_budget)?.name || "another budget"}` : "", r.amount_changed ? "amount changed this month" : "", r.estimate || ""].filter(Boolean).join(" · ");
     const open = inbound ? `data-do="inboundlabel" data-id="${r.id}"` : `data-do="edit" data-kind="${kind}" data-id="${r.id}" data-period="${r.period}"`;
     return `<div class="row">${this._dateTile(r.due)}<div class="main" tabindex="0" ${open}><div>${esc(r.name)}</div><span class="sub">${esc(detail)}</span></div><div class="amt">${this._money(r.due_this_month ? r.month_amount : r.amount)}<div style="margin-top:4px">${chip}</div></div></div>`;
   }

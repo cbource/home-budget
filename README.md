@@ -7,9 +7,20 @@
 
 A small, manual-entry budget that lives on a Home Assistant dashboard. No bank connection and no entities: your figures stay in Home Assistant's own storage.
 
-Uses your Home Assistant country and currency. The interface is English. Screenshots use made-up data.
+Uses your Home Assistant country and currency. The interface is English.
 
-<img src="docs/review.png" alt="Review tab with made-up figures" width="320"> <img src="docs/whatif.png" alt="Loan what-if simulator with made-up figures" width="320">
+<p>
+<img src="docs/desktop-overview.png" alt="Overview on a wide screen, made-up figures" width="620">
+<img src="docs/phone-overview.png" alt="Overview on a phone, made-up figures" width="200">
+<img src="docs/phone-dark.png" alt="Dark mode on a phone, made-up figures" width="200">
+</p>
+<p>
+<img src="docs/desktop-accounts.png" alt="Account projection and transfers, made-up figures" width="410">
+<img src="docs/desktop-plan.png" alt="Goal planner, made-up figures" width="410">
+<img src="docs/phone-loans.png" alt="Loans and a credit card on a phone, made-up figures" width="200">
+</p>
+
+The card adapts to the screen: a side menu on desktop and tablets, a bottom tab bar on phones, and light or dark to match your Home Assistant theme. Screenshots use made-up data.
 
 ## What it does
 - **Bills:** paid or not paid from today's date, reset monthly; every 1, 2, 3, 6 or 12 months; per-month overrides.
@@ -30,6 +41,13 @@ Uses your Home Assistant country and currency. The interface is English. Screens
 - **Statement import:** upload PDF, CSV, Excel, OFX/QFX or CAMT statements to find bills, income, loan details and savings you may have missed.
 - **Electricity (optional):** estimate a bill from the Energy dashboard's cost for the previous month.
 - **History:** earlier months are kept, read only.
+
+## Several budgets
+- Open **More → Budgets** (owner only) to add a budget, rename it, delete it, and choose which Home Assistant users can **view** or **edit** it. Nobody listed means only the owner.
+- On first start with this version your existing data becomes the budget named "Joint". Use **Belongs to** when editing a bill, loan, saving, plan, holding or income to move it to another budget.
+- With more than one budget a switcher appears at the top of the card, with **Combined** to see totals across what you can open. Users with view-only access get a read-only card.
+- A **transfer** planned in one budget shows in the other as an incoming amount; the receiving side can give it its own name.
+- Reviews, monthly notifications, imports and history are per budget. Notifications use the one notify service chosen in Configure.
 
 ## Requirements
 Home Assistant 2026.11 or newer.
