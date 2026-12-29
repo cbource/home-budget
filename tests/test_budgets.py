@@ -177,3 +177,22 @@ def test_card_rejects_an_unknown_mode_and_plain_loans_are_unchanged():
     plain = {k: v for k, v in _card().items() if k not in ("card", "mode", "limit")}
     loan = budget.summarise(budget.apply(budget.empty_data(), "save", {"kind": "loan", "item": plain}, date(2026, 12, 10)), date(2026, 12, 10))["loans"][0]
     assert loan["card"] is False and loan["mode"] is None and loan["available"] is None
+
+
+def test_a_credit_card_is_paid_on_its_own_date_even_at_the_weekend():
+    day = date(2026, 12, 10)
+    saturday = {"name": "Visa", "balance": 120000, "payment": 15000, "rate": 0, "day": 26}  # 26 Dec 2026 is a Saturday
+    loan = budget.summarise(budget.apply(budget.empty_data(), "save", {"kind": "loan", "item": saturday}, day), day)["loans"][0]
+    card = budget.summarise(budget.apply(budget.empty_data(), "save", {"kind": "loan", "item": {**saturday, "card": True, "mode": "carry"}}, day), day)["loans"][0]
+    assert loan["rows"][0]["due"] != "2026-12-26" and loan["rows"][0]["moved"]
+    assert card["rows"][0]["due"] == "2026-12-26" and not card["rows"][0]["moved"]
+    later = budget.forecast(budget.apply(budget.empty_data(), "save", {"kind": "loan", "item": {**saturday, "card": True, "mode": "carry"}}, day), day, "2027-01")
+    assert later["loans"][0]["rows"][0]["due"] == "2027-01-26"
+
+
+def test_a_card_payment_due_on_a_sunday_counts_as_paid_that_day():
+    sunday = date(2026, 12, 27)
+    item = {"name": "Visa", "balance": 120000, "payment": 15000, "rate": 0, "day": 27, "card": True, "mode": "carry"}
+    data = budget.apply(budget.empty_data(), "save", {"kind": "loan", "item": item}, date(2026, 12, 1))
+    assert budget.summarise(data, date(2026, 12, 26))["loans"][0]["rows"][0]["paid"] is False
+    assert budget.summarise(data, sunday)["loans"][0]["rows"][0]["paid"] is True

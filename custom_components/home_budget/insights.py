@@ -31,7 +31,7 @@ def reserves(view: dict) -> list[dict]:
     due = {row["id"] for row in view["bills"] if row["due_this_month"]}
     rows = {}
     for bill in view["bills"]:
-        if bill["every"] > 1 and bill["id"] not in due:
+        if bill["every"] > 1 and bill["id"] not in due and bill.get("state") != "ended":
             rows[bill["id"]] = {
                 "label": bill["name"],
                 "amount": -(-bill["amount"] // bill["every"]),
@@ -153,7 +153,7 @@ def income_plan(view: dict) -> dict:
 
     payday = None
     account = view["account"]
-    coming = sorted(row["due"] for row in view["incomes"] if row["due"] > view["today"])
+    coming = sorted(row["due"] for row in view["incomes"] if row["due"] > view["today"] and row.get("state") != "ended")
     if account and not account["stale"] and account["free"] > 0 and coming:
         days = (date.fromisoformat(coming[0]) - today).days
         payday = {"date": coming[0], "days": days, "per_day": account["free"] // days}

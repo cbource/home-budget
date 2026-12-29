@@ -22,7 +22,7 @@ BUDGET = {vol.Optional("budget"): str}
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for command in (ws_get, ws_combined, ws_change, ws_manage, ws_refresh, ws_simulate, ws_goal, ws_history, ws_review):
+    for command in (ws_get, ws_forecast, ws_combined, ws_change, ws_manage, ws_refresh, ws_simulate, ws_goal, ws_history, ws_review):
         websocket_api.async_register_command(hass, command)
 
 
@@ -119,6 +119,23 @@ async def ws_get(hass: HomeAssistant, connection: websocket_api.ActiveConnection
         return
     await actions.async_record_month(hass, access.entry, access.space)
     connection.send_result(msg["id"], await payload(hass, access))
+
+
+@websocket_api.websocket_command({vol.Required("type"): "home_budget/forecast", vol.Required("month"): str, **BUDGET})
+@websocket_api.async_response
+async def ws_forecast(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """A later month as planned from today's bills, loans and income. Changes nothing."""
+    access = Access(hass, connection, msg["id"], msg)
+    if not access.ok:
+        return
+    today = dt_util.now().date()
+    try:
+        view = budget.forecast(access.space.data, today, msg["month"], access.space.inbound)
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid", str(err))
+        return
+    view["ai"], view["sensor"] = None, None
+    connection.send_result(msg["id"], {"view": view})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "home_budget/combined"})

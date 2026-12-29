@@ -31,6 +31,7 @@ MAX_CENTS = 100_000_000_000
 LISTS = {"bill": "bills", "income": "incomes", "loan": "loans", "savings": "savings", "plan": "plans", "holding": "holdings", "allowance": "allowances", "pocket": "pockets", "transfer": "transfers"}
 MOVABLE = ("bill", "income", "loan", "savings", "plan", "holding", "allowance")
 MAX_SCENARIOS = 30
+MAX_AHEAD = 36  # months a forecast may look ahead
 PLAN_TYPES = ("pcp", "instalments")
 MAX_PAYMENTS = 24
 
@@ -65,10 +66,26 @@ def is_due_month(item: dict, month: str) -> bool:
     return (month_index(month) - month_index(item["anchor"])) % item["every"] == 0
 
 
-def pay_date(month: str, day: int, income: bool = False) -> date:
-    """Day money actually moves: payments roll forward, income arrives early."""
+def pay_date(month: str, day: int, income: bool = False, exact: bool = False) -> date:
+    """Day money actually moves: payments roll forward, income arrives early.
+
+    A credit card can be paid any day, weekends included, so it keeps its own date (exact).
+    """
+    if exact:
+        return due_date(month, day)
     adjust = workdays.previous_working if income else workdays.next_working
     return adjust(due_date(month, day))
+
+
+def window(item: dict) -> tuple[date | None, date | None]:
+    """First and last day an item runs, when it has a start or an end date."""
+    first, last = item.get("starts"), item.get("ends")
+    return (date.fromisoformat(first) if first else None, date.fromisoformat(last) if last else None)
+
+
+def runs_on(item: dict, when: date) -> bool:
+    first, last = window(item)
+    return (first is None or when >= first) and (last is None or when <= last)
 
 
 # --- electricity from the Energy dashboard ----------------------------------
@@ -114,6 +131,9 @@ def occurrences(item: dict, today: date, income: bool = False, data: dict | None
             "export": item.get("export", True),
             "estimate": estimate[1] if estimate and "amount" not in override else None,
             **{key: item[key] for key in ("id", "name", "amount", "day", "every", "anchor")},
+            "starts": item.get("starts", ""),
+            "ends": item.get("ends", ""),
+            "state": "",
             "period": period,
             "due_this_month": this_month,
             "due": when.isoformat(),
@@ -128,22 +148,32 @@ def occurrences(item: dict, today: date, income: bool = False, data: dict | None
     rows = [
         row(p, True)
         for p in periods
-        if is_due_month(item, p) and month_of(pay_date(p, item["day"], income)) == month
+        if is_due_month(item, p)
+        and month_of(pay_date(p, item["day"], income)) == month
+        and runs_on(item, pay_date(p, item["day"], income))
     ]
     if rows:
         return rows
     for offset in range(0, 15):
         period = month_from_index(now + offset)
-        if is_due_month(item, period) and pay_date(period, item["day"], income) > today:
-            return [row(period, False)]
+        when = pay_date(period, item["day"], income)
+        if is_due_month(item, period) and when > today and runs_on(item, when):
+            found = row(period, False)
+            found["state"] = "upcoming" if item.get("starts") and date.fromisoformat(item["starts"]) > today else ""
+            return [found]
+    first, last = window(item)
+    if last and last < today:  # finished: shown once, never counted
+        found = row(month_of(last), False)
+        found["state"] = "ended"
+        return [found]
     return [row(month_from_index(now + 12), False)]
 
 
-def payment_period(day: int, today: date) -> int:
+def payment_period(day: int, today: date, exact: bool = False) -> int:
     """Month index of "this month's payment" for a monthly payment."""
     now = month_index(month_of(today))
     for index in (now, now - 1):
-        if month_of(pay_date(month_from_index(index), day)) == month_of(today):
+        if month_of(pay_date(month_from_index(index), day, exact=exact)) == month_of(today):
             return index
     return now
 
@@ -161,6 +191,8 @@ def loan_status(loan: dict, today: date) -> dict:
     now = month_index(current)
     counted = month_index(loan["counted_through"])
     balance = loan["balance"]
+    first_day, last_day = window(loan)
+    exact = bool(loan.get("card"))
     rows = []
     pending_current = False
     waiting = _unapplied(loan)  # one-off payments not yet in the entered balance
@@ -171,7 +203,7 @@ def loan_status(loan: dict, today: date) -> dict:
             balance -= min(waiting.pop(0)["amount"], balance)
 
     def row(period: str, amount: int, paid: bool, manual: bool, locked: bool) -> dict:
-        when = pay_date(period, loan["day"])
+        when = pay_date(period, loan["day"], exact=exact)
         return {
             "period": period,
             "due": when.isoformat(),
@@ -185,13 +217,15 @@ def loan_status(loan: dict, today: date) -> dict:
     # Payments already inside the entered balance that left the bank this month.
     for index in (now - 1, now):
         period = month_from_index(index)
-        if index <= counted and month_of(pay_date(period, loan["day"])) == current:
+        if index <= counted and month_of(pay_date(period, loan["day"], exact=exact)) == current and runs_on(loan, pay_date(period, loan["day"], exact=exact)):
             amount = loan.get("counted_payment", loan["payment"]) if index == counted else loan["payment"]
             rows.append(row(period, amount, True, False, True))
 
     for index in range(counted + 1, now + 1):
         period = month_from_index(index)
-        when = pay_date(period, loan["day"])
+        when = pay_date(period, loan["day"], exact=exact)
+        if not runs_on(loan, when):
+            continue  # not started yet, or already finished
         pay_extras(min(when, today))
         if balance <= 0:
             break
@@ -212,7 +246,11 @@ def loan_status(loan: dict, today: date) -> dict:
     pay_extras(today)
 
     first = now + (0 if pending_current or counted < now - 1 else 1)
-    outlook = project(balance, loan["rate"], loan["payment"], loan["day"], first, waiting)
+    outlook = project(balance, loan["rate"], loan["payment"], loan["day"], first, waiting, exact)
+    ended = bool(last_day and last_day < today)
+    upcoming = bool(first_day and month_of(first_day) > current)
+    if ended:  # finished early: nothing is owed and nothing more is paid
+        balance, rows = 0, []
     return {
         **{key: loan[key] for key in ("id", "name", "rate", "payment", "day")},
         "pocket": loan.get("pocket"),
@@ -221,11 +259,14 @@ def loan_status(loan: dict, today: date) -> dict:
         "limit": loan.get("limit") or None,
         "available": max(loan["limit"] - balance, 0) if loan.get("card") and loan.get("limit") else None,
         "balance": balance,
+        "starts": loan.get("starts", ""),
+        "ends": loan.get("ends", ""),
+        "state": "ended" if ended else "upcoming" if upcoming else "",
         "rows": rows,
         "extras": extras_view(loan, today),
         "next_period": month_from_index(first),
         "months_left": outlook["months"],
-        "payoff_month": outlook["payoff_month"] if balance else None,
+        "payoff_month": outlook["payoff_month"] if balance and not ended else None,
         "interest_left": outlook["interest"],
         "never_repaid": outlook["months"] is None,
         "entered_balance": loan["balance"],
@@ -233,7 +274,7 @@ def loan_status(loan: dict, today: date) -> dict:
     }
 
 
-def project(balance: int, rate: float, payment: int, day: int, first: int, extras: list[dict]) -> dict:
+def project(balance: int, rate: float, payment: int, day: int, first: int, extras: list[dict], exact: bool = False) -> dict:
     """Run a loan forward month by month, with any future one-off payments."""
     waiting = sorted(extras, key=extra_day)
     months = interest_total = paid = 0
@@ -242,7 +283,7 @@ def project(balance: int, rate: float, payment: int, day: int, first: int, extra
     index = first
     while balance > 0:
         month = month_from_index(index)
-        when = pay_date(month, day)
+        when = pay_date(month, day, exact=exact)
         while waiting and extra_day(waiting[0]) <= when and balance:
             extra = waiting.pop(0)
             used = min(extra["amount"], balance)
@@ -284,8 +325,9 @@ def simulate(data: dict, args: dict, today: date) -> dict:
             new_balance = max(balance - lump, 0)
         else:
             new_extras.append({"amount": lump, "date": when.isoformat()})
-    base = project(balance, loan["rate"], loan["payment"], loan["day"], first, future)
-    new = project(new_balance, loan["rate"], payment, loan["day"], first, new_extras)
+    exact = bool(loan.get("card"))
+    base = project(balance, loan["rate"], loan["payment"], loan["day"], first, future, exact)
+    new = project(new_balance, loan["rate"], payment, loan["day"], first, new_extras, exact)
 
     def at(run: dict, start: int, years: int) -> int | None:
         index = years * 12 - 1
@@ -688,7 +730,7 @@ def pocket_status(pocket: dict, payments: list[dict], today: date) -> dict:
 
 def pocket_payments(view: dict) -> list[dict]:
     """Everything a pocket can pay as uniform rows: bills, loan payments and monthly PCP payments."""
-    rows = list(view["bills"])
+    rows = [r for r in view["bills"] if r.get("state") != "ended"]
     steady = lambda owner, amount, kind: {  # noqa: E731
         "id": owner["id"], "name": owner["name"], "every": 1, "pocket": owner["pocket"], "kind": kind,
         "month_amount": amount, "due": None, "paid": False, "due_this_month": False,
@@ -925,7 +967,7 @@ def summarise(data: dict, today: date, inbound: list[dict] | None = None) -> dic
         + sum(e["amount"] for s in ("savings", "plans") for _, e in month_extras(view, s)),
         "paid": sum(r["month_amount"] for r in outgoing if r["paid"]),
         "to_pay": sum(r["month_amount"] for r in outgoing if not r["paid"]),
-        "debt": sum(r["balance"] for r in view["loans"]) + sum(p["owed"] for p in view["plans"]),
+        "debt": sum(r["balance"] for r in view["loans"] if r.get("state") != "upcoming") + sum(p["owed"] for p in view["plans"]),
         "saved": sum(p["balance"] for p in view["savings"]) + sum(p["saved"] for p in view["plans"]),
     }
     totals["interest"] = sum(p["monthly_interest"] for p in view["savings"] + view["plans"])
@@ -945,7 +987,7 @@ def summarise(data: dict, today: date, inbound: list[dict] | None = None) -> dic
         due = sum(amount for amount, _ in owed)
         # Free money looks only as far as the next income (or the end of this month),
         # because pay arriving before a later payment is what covers that payment.
-        following = sorted(max(r["due"], view["today"]) for r in view["incomes"] if not r["paid"])
+        following = sorted(max(r["due"], view["today"]) for r in view["incomes"] if not r["paid"] and r.get("state") != "ended")
         year, number = (int(part) for part in month.split("-"))
         month_end = date(year, number, calendar.monthrange(year, number)[1])
         horizon = (month_end + timedelta(days=1)).isoformat()
@@ -977,6 +1019,58 @@ def summarise(data: dict, today: date, inbound: list[dict] | None = None) -> dic
     view["income_plan"] = insights.income_plan(view)
     view["checks"] = insights.checks(view, view["past"])
     view["review"] = data.get("review")
+    return view
+
+
+# --- looking ahead -------------------------------------------------------------
+
+
+def _planned(view: dict) -> None:
+    """Nothing in a future month has been paid: show it all as still to come."""
+    rows = [*view["bills"], *view["incomes"], *view["transfers"]]
+    for loan in view["loans"]:
+        rows += loan["rows"]
+    for plan in view["plans"]:
+        rows += plan["monthly_rows"] + plan["payments"]
+    for row in rows:
+        row["paid"] = False
+        row["manual"] = False
+    totals = view["totals"]
+    totals["to_pay"] += totals["paid"]
+    totals["paid"] = 0
+
+
+def forecast(data: dict, today: date, month: str, inbound=None) -> dict:
+    """The budget as planned for a later month, from today's bills, loans and income.
+
+    Loans and savings roll forward on their schedules; bills, income and
+    transfers follow their own dates, including any start or end date. The
+    balance is carried forward month by month from what the account will hold
+    when this month ends.
+    """
+    now = month_index(month_of(today))
+    target = month_index(_month(month))
+    if not now < target <= now + MAX_AHEAD:
+        raise ValueError("Choose a month after this one, up to three years ahead")
+    inbound = inbound or (lambda _when: [])
+    base = summarise(data, today, inbound(today))
+    account = base["account"]
+    carried = account["end"] if account and not account["stale"] and "end" in account else None
+    start = carried
+    for index in range(now + 1, target + 1):
+        first = date.fromisoformat(f"{month_from_index(index)}-01")
+        view = summarise(data, first, inbound(first))
+        start = carried
+        if carried is not None:
+            carried += view["totals"]["leftover"]
+    view["forecast"] = {
+        "start_balance": start,
+        "end_balance": carried,
+        "months_ahead": target - now,
+    }
+    _planned(view)
+    view["today"] = today.isoformat()
+    view["account"] = None
     return view
 
 
@@ -1080,6 +1174,24 @@ def _month(value) -> str:
     return str(value)
 
 
+def _stamp(value, label: str) -> str:
+    """An optional calendar date (YYYY-MM-DD), or an empty string."""
+    if value in (None, ""):
+        return ""
+    try:
+        return date.fromisoformat(str(value)).isoformat()
+    except ValueError as err:
+        raise ValueError(f"{label} must be a date") from err
+
+
+def _span(item: dict) -> dict:
+    """Optional start and end dates: a bill or loan that begins later, or stops."""
+    starts, ends = _stamp(item.get("starts"), "Start date"), _stamp(item.get("ends"), "End date")
+    if starts and ends and ends < starts:
+        raise ValueError("The end date cannot be before the start date")
+    return {key: value for key, value in (("starts", starts), ("ends", ends)) if value}
+
+
 def _find(data: dict, kind: str, item_id: str) -> dict:
     if kind not in LISTS:
         raise ValueError("Unknown item type")
@@ -1105,6 +1217,7 @@ def _build_scheduled(item: dict, old: dict | None, today: date) -> dict:
         "every": every,
         "anchor": anchor,
         "overrides": old.get("overrides", {}) if old else {},
+        **_span(item),
     }
 
 
@@ -1134,7 +1247,8 @@ def _build_loan(item: dict, old: dict | None, today: date) -> dict:
     # A card paid in full settles whatever the statement says; otherwise it is a fixed payment.
     payment = balance if card.get("mode") == "full" else _cents(item.get("payment"), "Monthly payment")
     now = month_index(month_of(today))
-    this = payment_period(day, today)
+    exact = bool(card)
+    this = payment_period(day, today, exact)
     taken = item.get("taken")
     result = {
         "name": _name(item.get("name")),
@@ -1145,20 +1259,21 @@ def _build_loan(item: dict, old: dict | None, today: date) -> dict:
         "day": day,
         "entered_on": today.isoformat(),
         "overrides": {},
+        **_span(item),
     }
     if taken is None:
-        counted = max(i for i in (now - 2, now - 1, now) if pay_date(month_from_index(i), day) <= today)
+        counted = max(i for i in (now - 2, now - 1, now) if pay_date(month_from_index(i), day, exact=exact) <= today)
     elif taken:
         counted = this
     else:
         counted = this - 1
-        if pay_date(month_from_index(this), day) <= today:
+        if pay_date(month_from_index(this), day, exact=exact) <= today:
             result["overrides"] = {month_from_index(this): {"paid": False}}
     # The balance entered now already includes one-offs dated up to today.
     if old:
         result["extras"] = [{**e, "applied": e.get("applied") or extra_day(e) <= today} for e in old.get("extras", [])]
     result["counted_through"] = month_from_index(counted)
-    if month_of(pay_date(month_from_index(counted), day)) == month_of(today):
+    if month_of(pay_date(month_from_index(counted), day, exact=exact)) == month_of(today):
         rows = loan_status(old, today)["rows"] if old else []
         previous = [r["month_amount"] for r in rows if r["period"] == month_from_index(counted)]
         result["counted_payment"] = previous[0] if previous else payment
@@ -1464,11 +1579,12 @@ def put_item(data: dict, kind: str, item: dict, today: date) -> dict:
     return data
 
 
-def _period(args: dict, today: date) -> str:
-    """Scheduled month being changed: this one or a neighbour."""
+def _period(args: dict, today: date, ahead: int = 1) -> str:
+    """Scheduled month being changed: this one or a neighbour (further ahead for planned amounts)."""
     period = _month(args.get("period") or month_of(today))
-    if abs(month_index(period) - month_index(month_of(today))) > 1:
-        raise ValueError("Only payments around this month can be changed")
+    gap = month_index(period) - month_index(month_of(today))
+    if gap < -1 or gap > ahead:
+        raise ValueError("Only payments around this month can be changed" if ahead == 1 else "That month is too far away")
     return period
 
 
@@ -1535,7 +1651,7 @@ def apply(data: dict, action: str, args: dict, today: date) -> dict:
         if kind not in ("bill", "income", "transfer"):
             raise ValueError("Unknown item type")
         item = _find(data, kind, args.get("id"))
-        override = item.setdefault("overrides", {}).setdefault(_period(args, today), {})
+        override = item.setdefault("overrides", {}).setdefault(_period(args, today, MAX_AHEAD), {})
         if args.get("amount") is None:
             override.pop("amount", None)
         else:

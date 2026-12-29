@@ -19,6 +19,9 @@ Uses your Home Assistant country and currency. The interface is English.
 <img src="docs/desktop-plan.png" alt="Goal planner, made-up figures" width="410">
 <img src="docs/phone-loans.png" alt="Loans and a credit card on a phone, made-up figures" width="200">
 </p>
+<p>
+<img src="docs/desktop-forecast.png" alt="A planned future month, made-up figures" width="620">
+</p>
 
 The card adapts to the screen: a side menu on desktop and tablets, a bottom tab bar on phones, and light or dark to match your Home Assistant theme. Screenshots use made-up data.
 
@@ -29,9 +32,11 @@ The card adapts to the screen: a side menu on desktop and tablets, a bottom tab 
 - **Working days:** payments move to your country's next banking day, income to the previous one.
 - **Several budgets:** keep for example a joint and a private personal budget side by side. The owner chooses, per budget, which other Home Assistant users can view or edit it; a budget nobody is listed on is visible only to the owner. A **Combined** view adds up what you can open.
 - **Transfers between budgets:** plan money moving from one budget to another; the receiving side sees only the amount, the date and a name it chooses, never the other budget's names or balances.
+- **Looking ahead:** go forward up to three years with the month arrows or the calendar-style month picker. A later month is planned from your bills, loans and income as they are today (loans and savings roll forward, nothing is marked paid) with the account balance carried forward month by month.
+- **Start and end dates:** bills, income, transfers and loans take optional start and end dates (calendar pickers), to plan something that begins in a few months or to drop a loan you will have cleared. A later month can also have its own amount for one bill.
 - **Goal planner:** how long a goal takes or how much to put away each month, whether the account can afford it, and saved scenarios that change nothing until you choose "Make it real".
 - **Loans:** balance rolls forward with monthly interest; edit any time to correct it; one-off extra payments.
-- **Credit cards:** a balance and optional limit, paid either as the statement in full each month or as a fixed amount with interest; shows what is still available. New spending is not tracked.
+- **Credit cards:** a balance and optional limit, paid either as the statement in full each month or as a fixed amount with interest; shows what is still available. A card payment keeps its exact date, weekends included. New spending is not tracked.
 - **What if:** see how a different monthly payment or a one-off changes a loan's end date and interest.
 - **Car PCP and instalment plans:** payments left, balloon or instalments, and a savings pot for each.
 - **Pockets:** accounts or pots that pay things, for example a bills pocket you top up monthly. Choose "Paid from" on a bill, loan or PCP; the pocket shows what its payments need each month, a suggested top-up, and from the balance you enter, the lowest point it reaches this month and any shortfall.

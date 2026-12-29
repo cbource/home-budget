@@ -44,6 +44,17 @@ ha-card{display:block;background:var(--hb-bg);color:var(--hb-text);overflow:hidd
 .month{display:flex;align-items:center;gap:8px}
 .month h2{margin:0;font-size:15px;font-weight:600;min-width:130px;text-align:center}
 .month button{width:40px;height:40px;padding:0}
+.month .pick{width:auto;min-width:160px;display:flex;align-items:center;justify-content:center;gap:8px;padding:0 14px;border-radius:20px;color:var(--hb-text)}
+.month .pick .mtitle{min-width:0}
+p.note{margin:0 0 4px;padding:10px 14px;border-radius:14px;background:var(--hb-soft);color:var(--hb-muted);font-size:13px;line-height:1.45}
+.yearbar{display:flex;align-items:center;justify-content:space-between;margin:4px 0 12px}
+.yearbar button{width:40px;height:40px;padding:0}
+.mgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
+.mgrid button{min-height:46px;border-radius:12px}
+.mgrid button.now{outline:2px solid var(--hb-accent);outline-offset:-2px}
+.mgrid button.on{background:var(--hb-accent);color:var(--hb-on-accent)}
+.mgrid button:disabled{opacity:.3}
+.span{display:grid;gap:10px;padding:12px;border-radius:14px;background:var(--hb-soft)}
 h2{margin:0;font-size:17px;font-weight:700}
 h3{margin:18px 4px 6px;font-size:13px;color:var(--hb-muted);font-weight:700;text-transform:uppercase;letter-spacing:.5px}
 button{font:inherit;cursor:pointer;border:1px solid var(--hb-line);background:var(--hb-card);color:inherit;border-radius:22px;padding:0 16px;min-height:44px;white-space:nowrap}
@@ -203,6 +214,34 @@ class HomeBudgetCard extends HTMLElement {
 
   _combined() { return this._budget === "__combined"; }
 
+  // Months after this one are planned from today's bills, loans and income.
+  _future() { return !!(this._data && this._month && this._month > this._data.month); }
+
+  _shift(month, by) {
+    const [y, m] = month.split("-").map(Number), i = y * 12 + m - 1 + by;
+    return `${String(Math.floor(i / 12)).padStart(4, "0")}-${String((i % 12) + 1).padStart(2, "0")}`;
+  }
+
+  _fcKey() { return `${this._current()}:${this._month}`; }
+
+  // What the page is showing: the planned month when one is chosen, otherwise today's figures.
+  _shown() {
+    const f = this._future() && this._fc?.[this._fcKey()];
+    return f && !f.error ? f : this._data;
+  }
+
+  async _loadForecast() {
+    const key = this._fcKey();
+    this._fc = this._fc || {};
+    this._fcBusy = this._fcBusy || {};
+    if (this._fc[key] || this._fcBusy[key]) return;
+    this._fcBusy[key] = true;
+    try { this._fc[key] = (await this._call("forecast", { month: this._month })).view; }
+    catch (err) { this._fc[key] = { error: err.message }; }
+    delete this._fcBusy[key];
+    if (!this.shadowRoot.querySelector("dialog")) this._render();
+  }
+
   // The budget a request is about. In the combined view nothing is changed, so any budget will do.
   _current() { return this._combined() ? this._payload?.budget?.id : this._budget; }
 
@@ -241,11 +280,13 @@ class HomeBudgetCard extends HTMLElement {
   }
 
   async _change(action, args) {
+    this._fc = {};
     this._apply(await this._call("change", { action, args }));
     this._error = "";
   }
 
   async _manage(action, args) {
+    this._fc = {};
     this._apply(await this._call("manage", { action, args }));
     this._error = "";
   }
@@ -291,20 +332,24 @@ class HomeBudgetCard extends HTMLElement {
     if (!d) body = `<p class="sub">${esc(this._error || "Loading…")}</p>`;
     else {
       const months = [...Object.keys(d.past).sort(), d.month];
-      if (!months.includes(this._month)) this._month = d.month;
+      const farthest = this._shift(d.month, 36);
+      if (!this._month || !(months.includes(this._month) || (this._month > d.month && this._month <= farthest))) this._month = d.month;
+      const future = this._future();
       const at = months.indexOf(this._month);
-      const old = this._month !== d.month;
+      const old = !future && this._month !== d.month;
+      const before = future ? this._shift(this._month, -1) : months[at - 1] || "";
+      const after = future || this._month === d.month ? (this._shift(this._month, 1) <= farthest ? this._shift(this._month, 1) : "") : months[at + 1] || "";
       const combined = this._combined();
       const pick = (id, label, on, lock = "") => `<button data-budget="${id}" class="${on ? "on" : ""}">${lock}${esc(label)}</button>`;
       const lock = icon("M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4", 14, 2);
       const budgets = p.budgets.length > 1
         ? `<div class="seg" role="group" aria-label="Budget">${p.budgets.map((b) => pick(b.id, b.name, !combined && b.id === p.budget.id, p.access && !p.access[b.id]?.view.length && !p.access[b.id]?.edit.length ? lock : "")).join("")}${pick("__combined", "Combined", combined)}</div>` : "";
-      const months_ = combined || this._tab === "budgets" || this._tab === "more" ? "" : `<div class="month"><button data-month="${months[at - 1] || ""}" ${at ? "" : "disabled"} aria-label="Previous month">‹</button>
-        <h2>${esc(this._date(this._month, { month: "long", year: "numeric" }))}</h2>
-        <button data-month="${months[at + 1] || ""}" ${old ? "" : "disabled"} aria-label="Next month">›</button></div>`;
+      const months_ = combined || this._tab === "budgets" || this._tab === "more" ? "" : `<div class="month"><button data-month="${before}" ${before ? "" : "disabled"} aria-label="Previous month">‹</button>
+        <button class="pick" data-do="monthpicker" aria-label="Choose a month">${icon("M3 8h18M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM8 3v4M16 3v4", 16, 2)}<h2 class="mtitle">${esc(this._date(this._month, { month: "long", year: "numeric" }))}</h2></button>
+        <button data-month="${after}" ${after ? "" : "disabled"} aria-label="Next month">›</button></div>`;
       head = `<div class="top"><div><span class="date">${esc(this._date(d.today, { weekday: "long", day: "numeric", month: "long" }))}</span><h1>${esc(this._title())}</h1></div>${budgets}${months_}</div>`;
       const ro = this._readonly() && !combined ? `<p class="ro">You can look at this budget but not change it.</p>` : "";
-      const content = combined ? this._combinedView() : old && this._tab !== "budgets" ? this._past(d.past[this._month]) : this[`_${this._tab}`](d);
+      const content = combined ? this._combinedView() : future && this._tab !== "budgets" && this._tab !== "more" ? this._futurePage() : old && this._tab !== "budgets" ? this._past(d.past[this._month]) : this[`_${this._tab}`](d);
       body = `${ro}${this._error ? `<p class="error">${esc(this._error)}</p>` : ""}${content}`;
       const shown = TABS.filter(([id]) => id !== "budgets" || p.is_owner);
       nav = `<aside class="side"><div class="brand"><i>${icon(ICON.overview, 20, 2)}</i>Home Budget</div>
@@ -345,6 +390,7 @@ class HomeBudgetCard extends HTMLElement {
     this._past_imports = null;
     this._error = "";
     this._month = null;
+    this._fc = {};
     try {
       if (id === "__combined") {
         this._apply(await this._hass.callWS({ type: "home_budget/get", budget: this._payload.budget.id }));
@@ -356,6 +402,15 @@ class HomeBudgetCard extends HTMLElement {
 
   _tile(label, value, note = "") {
     return `<div class="tile"><span>${label}</span><b class="${value < 0 ? "neg" : ""}">${this._money(value)}</b><span>${note}</span></div>`;
+  }
+
+  _monthOnly() {
+    return this._future() ? `Different amount in ${this._date(this._month, { month: "long" })} only (optional)` : "Different amount this month only (optional)";
+  }
+
+  _spanFields(i) {
+    return `<div class="span">${this._field("Starts on (optional)", "starts", i.starts, `type="date"`)}${this._field("Ends on (optional)", "ends", i.ends, `type="date"`)}
+      <p class="sub" style="margin:0">Leave both empty if it already runs with no end. A start date plans something that begins later; an end date stops it, for example a loan you will have cleared.</p></div>`;
   }
 
   _dateTile(iso) {
@@ -411,14 +466,7 @@ class HomeBudgetCard extends HTMLElement {
     const accounts = `<div class="card"><div class="head"><h2>Accounts</h2><button class="link" data-do="tab" data-id="accounts">Details</button></div>
       ${accts.map((x) => `<div class="row" style="border-color:var(--hb-line)"><div class="main"><div>${esc(x.name)}</div><span class="badge ${x.warn ? "warn" : ""}" style="display:inline-block;margin-top:4px">${esc(x.note)}</span></div><div class="amt">${x.bal}</div></div>`).join("")}</div>`;
 
-    const parts = [["Bills", t.bills], ["Loans and plans", t.loan_payments], ["Savings", t.savings_planned], ["Investing", t.investing], ["Transfers", t.transfers_out]].filter(([, v]) => v > 0);
-    const sum = parts.reduce((n, [, v]) => n + v, 0);
-    let offset = 0;
-    const ring = parts.map(([, v], i) => { const len = (v / sum) * 326.7; const c = `<circle cx="66" cy="66" r="52" style="stroke:${SPLIT_COLORS[i % 4]}" stroke-dasharray="${Math.max(len - 1.6, 0.1).toFixed(1)} 326.7" stroke-dashoffset="${(-offset).toFixed(1)}"/>`; offset += len; return c; }).join("");
-    const donut = sum ? `<div class="card"><h2>Where ${esc(this._date(d.month, { month: "long" }))} goes</h2><div class="donut">
-      <div class="ring"><svg width="132" height="132" viewBox="0 0 132 132" role="img" aria-label="Planned split of this month"><g transform="rotate(-90 66 66)" fill="none" stroke-width="16">${ring}</g></svg><div><b>${money(sum)}</b><span class="sub">planned</span></div></div>
-      <ul>${parts.map(([l, v], i) => `<li><i style="background:${SPLIT_COLORS[i % 4]}"></i><span>${esc(l)}</span><b>${Math.round((v / sum) * 100)}%</b></li>`).join("")}</ul></div>
-      <div class="bar"><i style="width:${total ? (t.paid / total) * 100 : 0}%"></i></div><span class="sub">${money(t.paid)} paid of ${money(total)}</span></div>` : "";
+    const donut = this._donut(d);
 
     const warn = d.checks.find((c) => c.level === "warn");
     const note = `<div class="card"><h2>${warn ? "Needs a look" : "Looking fine"}</h2><p style="margin:0;line-height:1.5">${esc(warn ? warn.text : "Nothing in this month's checks needs attention.")}</p>
@@ -428,6 +476,70 @@ class HomeBudgetCard extends HTMLElement {
       .map(([l, v]) => `<div class="row" style="padding:8px 0"><div class="main" style="cursor:default"><div style="font-weight:500">${l}</div></div><div class="amt ${v < 0 ? "neg" : ""}">${money(v)}</div></div>`).join("")}</div>`;
     return `${hero}<div class="quick">${quick}</div>
       <div class="grid2"><div class="stack">${left}</div><div class="stack">${accounts}${donut}${note}${summary}</div></div>`;
+  }
+
+  _donut(d, planned = false) {
+    const t = d.totals, money = (c) => this._money(c), total = t.paid + t.to_pay;
+    const parts = [["Bills", t.bills], ["Loans and plans", t.loan_payments], ["Savings", t.savings_planned], ["Investing", t.investing], ["Transfers", t.transfers_out]].filter(([, v]) => v > 0);
+    const sum = parts.reduce((n, [, v]) => n + v, 0);
+    let offset = 0;
+    const ring = parts.map(([, v], i) => { const len = (v / sum) * 326.7; const c = `<circle cx="66" cy="66" r="52" style="stroke:${SPLIT_COLORS[i % 4]}" stroke-dasharray="${Math.max(len - 1.6, 0.1).toFixed(1)} 326.7" stroke-dashoffset="${(-offset).toFixed(1)}"/>`; offset += len; return c; }).join("");
+    return sum ? `<div class="card"><h2>Where ${esc(this._date(d.month, { month: "long" }))} goes</h2><div class="donut">
+      <div class="ring"><svg width="132" height="132" viewBox="0 0 132 132" role="img" aria-label="Planned split of this month"><g transform="rotate(-90 66 66)" fill="none" stroke-width="16">${ring}</g></svg><div><b>${money(sum)}</b><span class="sub">planned</span></div></div>
+      <ul>${parts.map(([l, v], i) => `<li><i style="background:${SPLIT_COLORS[i % 4]}"></i><span>${esc(l)}</span><b>${Math.round((v / sum) * 100)}%</b></li>`).join("")}</ul></div>
+      ${planned ? "" : `<div class="bar"><i style="width:${total ? (t.paid / total) * 100 : 0}%"></i></div><span class="sub">${money(t.paid)} paid of ${money(total)}</span>`}</div>` : "";
+  }
+
+  _futurePage() {
+    const f = this._fc?.[this._fcKey()];
+    if (!f) { this._loadForecast(); return `<p class="sub">Working out ${esc(this._date(this._month, { month: "long", year: "numeric" }))}…</p>`; }
+    if (f.error) return `<p class="error">${esc(f.error)}</p><button data-month="${this._data.month}">Back to this month</button>`;
+    const pages = { bills: () => this._bills(f), loans: () => this._loans(f), income: () => this._income(f), savings: () => this._savings(f) };
+    return `<p class="note">Planned from your bills, loans and income as they are today. Nothing here has happened yet. Add or end bills and loans with a start or end date to see the effect.</p>
+      ${(pages[this._tab] || (() => this._forecastOverview(f)))()}`;
+  }
+
+  _forecastOverview(f) {
+    const t = f.totals, fc = f.forecast, money = (c) => this._money(c), month = this._date(f.month, { month: "long", year: "numeric" });
+    const out = t.bills + t.loan_payments + t.savings_planned + t.investing + t.transfers_out;
+    const hero = `<div class="hero"><div class="label"><span>${fc.end_balance === null ? `Left over in ${esc(month)}` : `Balance at the end of ${esc(month)}`}</span><span class="pill ${t.leftover < 0 ? "warn" : ""}">${t.leftover < 0 ? "Spending more than coming in" : "Forecast"}</span></div>
+      <div class="big ${(fc.end_balance ?? t.leftover) < 0 ? "neg" : ""}">${money(fc.end_balance ?? t.leftover)}</div>
+      <div class="legend"><span>In ${money(t.income)}</span><span>Out ${money(out)}</span><span>${t.leftover < 0 ? "Short" : "Left"} ${money(Math.abs(t.leftover))}</span></div>
+      ${fc.end_balance === null ? `<span class="legend">Enter your account balance to see where it will stand.</span>` : `<span class="legend">Starts the month at ${money(fc.start_balance)}, assuming everything planned happens and nothing else is spent.</span>`}</div>`;
+    const rows = [
+      ...f.incomes.filter((r) => r.due_this_month).map((r) => [r.due, this._payRow(r, "income")]),
+      ...f.bills.filter((r) => r.due_this_month).map((r) => [r.due, this._payRow(r, "bill")]),
+      ...this._loanRows(f).map((r) => [r.due, this._payRow(r, "loan")]),
+      ...f.transfers.filter((r) => r.due_this_month).map((r) => [r.due, this._payRow(r, "transfer")]),
+      ...[...this._planRows(f), ...this._extraRows(f)].map((r) => [r.due, r.html]),
+    ].sort((x, y) => x[0].localeCompare(y[0]));
+    const changes = [...f.bills, ...f.incomes, ...f.transfers, ...f.loans].filter((r) => (r.starts && r.starts.slice(0, 7) === f.month) || (r.ends && r.ends.slice(0, 7) === f.month))
+      .map((r) => `<span class="sub">${esc(r.name)} ${r.starts && r.starts.slice(0, 7) === f.month ? `starts ${esc(this._date(r.starts))}` : `ends ${esc(this._date(r.ends))}`}</span>`);
+    const summary = `<div class="card"><h2>${esc(month)}</h2>${[["Income", t.income], ["Bills", t.bills], ["Loan and plan payments", t.loan_payments], ["Planned savings", t.savings_planned], ["Regular investing", t.investing], ...(t.transfers_out ? [["Sent to other budgets", t.transfers_out]] : []), ["Left over", t.leftover], ["Total owed", t.debt], ["Total saved", t.saved]]
+      .map(([l, v]) => `<div class="row" style="padding:8px 0"><div class="main" style="cursor:default"><div style="font-weight:500">${l}</div></div><div class="amt ${v < 0 ? "neg" : ""}">${money(v)}</div></div>`).join("")}</div>`;
+    return `${hero}<div class="grid2"><div class="stack"><div class="head"><h2>Planned for ${esc(this._date(f.month, { month: "long" }))}</h2></div>${changes.length ? `<div class="card">${changes.join("<br>")}</div>` : ""}
+      ${rows.map((r) => r[1]).join("") || `<p class="sub">Nothing planned.</p>`}</div><div class="stack">${this._donut(f, true)}${summary}</div></div>`;
+  }
+
+  _monthPicker() {
+    const d = this._data, first = Object.keys(d.past).sort()[0] || d.month, last = this._shift(d.month, 36);
+    let year = Number(this._month.slice(0, 4));
+    const dlg = document.createElement("dialog");
+    dlg.className = "picker";
+    const paint = () => {
+      const names = Array.from({ length: 12 }, (_, i) => new Date(2000, i, 1).toLocaleDateString(this._hass.locale?.language || navigator.language, { month: "short" }));
+      dlg.innerHTML = `<form method="dialog"><h2>Choose a month</h2>
+        <div class="yearbar"><button type="button" data-y="-1" aria-label="Previous year" ${`${year - 1}-12` < first ? "disabled" : ""}>‹</button><b>${year}</b><button type="button" data-y="1" aria-label="Next year" ${`${year + 1}-01` > last ? "disabled" : ""}>›</button></div>
+        <div class="mgrid">${names.map((n, i) => { const m = `${year}-${String(i + 1).padStart(2, "0")}`; const ok = m >= first && m <= last; return `<button type="button" data-m="${m}" class="${m === this._month ? "on" : ""} ${m === d.month ? "now" : ""}" ${ok ? "" : "disabled"}>${n}</button>`; }).join("")}</div>
+        <div class="actions"><button type="button" class="cancel">Cancel</button><button type="button" class="primary" data-m="${d.month}">This month</button></div></form>`;
+      dlg.querySelector(".cancel").addEventListener("click", () => dlg.remove());
+      dlg.querySelectorAll("[data-y]").forEach((b) => b.addEventListener("click", () => { year += Number(b.dataset.y); paint(); }));
+      dlg.querySelectorAll("[data-m]").forEach((b) => b.addEventListener("click", () => { this._month = b.dataset.m; this._error = ""; dlg.remove(); this._render(); }));
+    };
+    paint();
+    dlg.addEventListener("cancel", (ev) => { ev.preventDefault(); dlg.remove(); });
+    this.shadowRoot.querySelector(".wrap").append(dlg);
+    dlg.showModal();
   }
 
   _combinedView() {
@@ -593,12 +705,13 @@ class HomeBudgetCard extends HTMLElement {
       + this._field("Day of month it is sent", "day", i.day, `type="number" min="1" max="31" required`)
       + `<label>How often<select name="every">${Object.entries(FREQ).map(([v, l]) => `<option value="${v}" ${Number(v) === (i.every || 1) ? "selected" : ""}>${l}</option>`).join("")}</select></label>`
       + this._field("A month it falls due (only matters if not monthly)", "anchor", i.anchor || month, `type="month" required`)
+      + this._spanFields(i)
       + `<label>Send to<select name="to_budget">${targets.map((b) => `<option value="${b.id}" ${b.id === i.to_budget ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select></label>`
       + `<p class="sub">The other budget sees only the amount and the date, under a name it chooses. It never sees this account's name or balance.</p>`
-      + (item && item.due_this_month ? this._moneyField("Different amount this month only (optional)", "month_amount", item.amount_changed ? item.month_amount : null, `min="0"`) : "");
+      + (item && item.due_this_month ? this._moneyField(this._monthOnly(), "month_amount", item.amount_changed ? item.month_amount : null, `min="0"`) : "");
     this._dialog(`${item ? "Edit" : "Add"} transfer`, fields, async (f) => {
       const v = (n) => f.namedItem(n).value;
-      await this._change("save", { kind: "transfer", item: { ...(item ? { id: item.id } : {}), name: v("name"), amount: toCents(v("amount")), day: Number(v("day")), every: Number(v("every")), anchor: v("anchor"), to_budget: v("to_budget") } });
+      await this._change("save", { kind: "transfer", item: { ...(item ? { id: item.id } : {}), name: v("name"), amount: toCents(v("amount")), day: Number(v("day")), every: Number(v("every")), anchor: v("anchor"), starts: v("starts"), ends: v("ends"), to_budget: v("to_budget") } });
       if (item && f.namedItem("month_amount")) await this._change("set_month_amount", { kind: "transfer", id: item.id, period: item.period, amount: v("month_amount") === "" ? null : toCents(v("month_amount")) });
     }, item ? () => this._change("delete", { kind: "transfer", id: item.id }) : null);
   }
@@ -649,10 +762,13 @@ class HomeBudgetCard extends HTMLElement {
     const income = kind === "income", transfer = kind === "transfer", inbound = income && r.transfer;
     const label = r.paid ? (transfer ? "Sent" : income ? "Received" : "Paid") : (transfer ? "Not sent" : income ? "Expected" : "Not paid");
     const chip = inbound ? `<span class="chip ${r.paid ? "paid" : "due"}">${label}</span>`
+      : r.state === "ended" ? `<span class="chip sub">Ended</span>`
+      : this._future() && r.due_this_month ? `<span class="chip sub">Planned</span>`
+      : r.state === "upcoming" && !r.due_this_month ? `<span class="chip sub">Starts ${esc(this._date(r.starts))}</span>`
       : r.due_this_month
         ? `<button class="chip ${r.paid ? "paid" : "due"}" data-do="toggle" data-kind="${kind}" data-id="${r.id}" data-period="${r.period}">${label}${r.manual ? " ✎" : ""}</button>`
         : `<span class="chip sub">Not this month</span>`;
-    const detail = [this._date(r.due, { weekday: "short", day: "numeric", month: "short" }), r.moved ? "moved to a working day" : "", r.pocket_name ? `from ${r.pocket_name}` : "", kind === "loan" ? (r.card ? "Credit card" : "Loan") : inbound ? "from another budget" : r.every > 1 ? FREQ[r.every] : "", transfer ? `to ${this._payload.budgets.find((b) => b.id === r.to_budget)?.name || "another budget"}` : "", r.amount_changed ? "amount changed this month" : "", r.estimate || ""].filter(Boolean).join(" · ");
+    const detail = [this._date(r.due, { weekday: "short", day: "numeric", month: "short" }), r.moved ? "moved to a working day" : "", r.pocket_name ? `from ${r.pocket_name}` : "", r.state === "ended" ? `ended ${this._date(r.ends)}` : r.state === "upcoming" ? `starts ${this._date(r.starts)}` : r.ends ? `until ${this._date(r.ends)}` : "", kind === "loan" ? (r.card ? "Credit card" : "Loan") : inbound ? "from another budget" : r.every > 1 ? FREQ[r.every] : "", transfer ? `to ${this._payload.budgets.find((b) => b.id === r.to_budget)?.name || "another budget"}` : "", r.amount_changed ? "amount changed this month" : "", r.estimate || ""].filter(Boolean).join(" · ");
     const open = inbound ? `data-do="inboundlabel" data-id="${r.id}"` : `data-do="edit" data-kind="${kind}" data-id="${r.id}" data-period="${r.period}"`;
     return `<div class="row">${this._dateTile(r.due)}<div class="main" tabindex="0" ${open}><div>${esc(r.name)}</div><span class="sub">${esc(detail)}</span></div><div class="amt">${this._money(r.due_this_month ? r.month_amount : r.amount)}<div style="margin-top:4px">${chip}</div></div></div>`;
   }
@@ -741,6 +857,7 @@ class HomeBudgetCard extends HTMLElement {
     return `${d.loans.length || d.plans.length ? `<div class="tiles">${this._tile("Total owed", d.totals.debt)}</div>` : `<p class="sub">No loans or cards yet.</p>`}
       ${d.loans.map((l) => `<div class="row"><div class="main" data-do="edit" data-kind="loan" data-id="${l.id}"><div>${esc(l.name)}</div>
         <span class="sub">${l.card ? `Credit card · ${l.mode === "full" ? `statement paid in full on day ${l.day}` : `${l.rate}% · ${this._money(l.payment)} on day ${l.day}`}` : `${l.rate}% · ${this._money(l.payment)} on day ${l.day}`}</span>
+        ${l.state === "ended" ? `<span class="sub">Ended ${esc(this._date(l.ends))}</span>` : l.state === "upcoming" ? `<span class="sub">Starts ${esc(this._date(l.starts))}</span>` : l.ends ? `<span class="sub">Ends ${esc(this._date(l.ends))}</span>` : ""}
         ${l.card && l.limit ? `<span class="sub ${l.balance > l.limit ? "warn" : ""}">Limit ${this._money(l.limit)} · ${l.balance > l.limit ? "over the limit" : `${this._money(l.available)} available`}</span>` : ""}
         <span class="sub ${l.never_repaid && !(l.card && l.mode === "full") ? "warn" : ""}">${l.balance === 0 ? (l.card ? "Nothing owed" : "Paid off") : l.card && l.mode === "full" ? "Update the balance when the next statement arrives" : l.never_repaid ? "Payment does not cover the interest" : `${l.months_left} payments left, ends ${esc(this._date(l.payoff_month, { month: "short", year: "numeric" }))} · ${this._money(l.interest_left)} interest to come`}</span></div>
         <div class="amt">${this._money(l.balance)}</div></div>
@@ -798,10 +915,12 @@ class HomeBudgetCard extends HTMLElement {
       <button class="primary add" data-do="new" data-kind="savings">Add savings</button>`;
   }
 
-  _list(kind) { return this._data[{ bill: "bills", income: "incomes", loan: "loans", savings: "savings", plan: "plans", holding: "holdings", allowance: "allowances", pocket: "pockets", transfer: "transfers" }[kind]]; }
+  _list(kind) { return (["bill", "income", "transfer"].includes(kind) ? this._shown() : this._data)[{ bill: "bills", income: "incomes", loan: "loans", savings: "savings", plan: "plans", holding: "holdings", allowance: "allowances", pocket: "pockets", transfer: "transfers" }[kind]]; }
 
   _action({ do: what, kind, id, payment, period, extra, sure, cents }) {
     if (this._readonly() && what !== "tab") { this._error = "You can look at this budget but not change it."; return this._render(); }
+    if (what === "monthpicker") return this._monthPicker();
+    if (this._future() && ["toggle", "saved", "aside"].includes(what)) { this._error = "That month has not arrived yet, so nothing can be marked paid or put aside."; return this._render(); }
     if (what === "usesensor") return this._quick("set_account", { balance: Number(cents) });
     if (what === "accountmeta") return this._accountMetaForm();
     if (what === "inboundlabel") return this._inboundForm(this._data.incomes.find((r) => r.id === id));
@@ -1219,13 +1338,14 @@ class HomeBudgetCard extends HTMLElement {
         + day(kind === "bill" ? "Day of month it is paid" : "Day of month it arrives")
         + `<label>How often<select name="every">${Object.entries(FREQ).map(([v, l]) => `<option value="${v}" ${Number(v) === (i.every || 1) ? "selected" : ""}>${l}</option>`).join("")}</select></label>`
         + this._field("A month it falls due (only matters if not monthly)", "anchor", i.anchor || month, `type="month" required`)
+        + this._spanFields(i)
         + (kind === "bill" ? this._pocketSelect(i.pocket) : "")
         + (kind === "bill" ? `<label class="toggle"><span>Retrieve from Energy dashboard (electricity)</span><input type="checkbox" role="switch" name="linked" ${i.source === "energy" ? "checked" : ""}></label>
           <div class="linked" ${i.source === "energy" ? "" : "hidden"}>${i.estimate ? `<p class="sub good">${esc(i.estimate)}: ${this._money(i.month_amount)}</p>` : ""}`
           + this._moneyField("If estimated: standing charges and levies per bill", "extra", i.extra || null, `min="0"`)
           + `<label><input type="checkbox" name="export" ${i.export === false ? "" : "checked"}>If estimated: take off export credit</label>
              <p class="sub">The usual amount above is only used when no estimate is available.</p></div>` : "")
-        + (item && item.due_this_month ? this._moneyField("Different amount this month only (optional)", "month_amount", item.amount_changed ? item.month_amount : null, `min="0"`) : "");
+        + (item && item.due_this_month ? this._moneyField(this._monthOnly(), "month_amount", item.amount_changed ? item.month_amount : null, `min="0"`) : "");
     } else if (kind === "loan") {
       const row = item && (item.rows.find((r) => r.period === this._data.month) || item.rows[0]);
       const taken = row ? row.paid : null;
@@ -1236,7 +1356,8 @@ class HomeBudgetCard extends HTMLElement {
           : this._moneyField("Amount still owed today", "balance", i.balance, `min="0" required`))
         + `<div class="carryonly" ${full ? "hidden" : ""}>${this._moneyField(i.card ? "Fixed monthly payment" : "Monthly payment", "payment", i.payment, `min="0" ${i.card ? "" : "required"}`)}</div>`
         + this._field("Interest rate (% per year)", "rate", i.rate ?? (i.card ? 0 : undefined), `type="number" step="0.001" min="0" max="100" inputmode="decimal" required`)
-        + day("Day of month it is paid")
+        + day("Day of month it is paid") + (i.card ? `<p class="sub" style="margin:-6px 0 0">A card is paid on exactly this day, weekends included.</p>` : "")
+        + this._spanFields(i)
         + this._pocketSelect(i.pocket)
         + `<label>This month's payment<select name="taken">
             ${[["", "Follow the date"], ["yes", "Already included in the amount above"], ["no", "Not yet taken"]].map(([v, l]) => `<option value="${v}" ${v === (taken === null ? "" : taken ? "yes" : "no") ? "selected" : ""}>${l}</option>`).join("")}
@@ -1254,11 +1375,11 @@ class HomeBudgetCard extends HTMLElement {
       const next = { name: f.name.value };
       if (saved) next.id = item.id;
       if (kind === "bill" || kind === "income") {
-        Object.assign(next, { amount: toCents(f.amount.value), day: Number(f.day.value), every: Number(f.every.value), anchor: f.anchor.value });
+        Object.assign(next, { amount: toCents(f.amount.value), day: Number(f.day.value), every: Number(f.every.value), anchor: f.anchor.value, starts: f.starts.value, ends: f.ends.value });
         if (kind === "bill") next.pocket = f.pocket ? f.pocket.value || null : (item && item.pocket) || null;
         if (kind === "bill" && f.linked.checked) Object.assign(next, { source: "energy", extra: toCents(f.extra.value || 0), export: f.export.checked });
       } else if (kind === "loan") {
-        Object.assign(next, { balance: toCents(f.balance.value), payment: toCents(f.payment.value || 0), rate: Number(f.rate.value), day: Number(f.day.value), taken: f.taken.value ? f.taken.value === "yes" : null });
+        Object.assign(next, { starts: f.starts.value, ends: f.ends.value, balance: toCents(f.balance.value), payment: toCents(f.payment.value || 0), rate: Number(f.rate.value), day: Number(f.day.value), taken: f.taken.value ? f.taken.value === "yes" : null });
         if (i.card) {
           Object.assign(next, { card: true, mode: f.mode.value, limit: toCents(f.limit.value || 0) });
           if (next.mode === "carry" && !f.payment.value) throw new Error("Enter the fixed monthly payment, or choose to pay the statement in full.");
