@@ -3,10 +3,11 @@
 DOMAIN = "home_budget"
 CONF_OWNER = "owner_user_id"
 STORAGE_KEY = "home_budget"
+REGISTRY_KEY = "home_budget_budgets"
 STORAGE_VERSION = 1
 URL_BASE = "/home_budget_static"
 CARD_FILE = "home-budget-card.js"
-VERSION = "0.13.0"
+VERSION = "0.15.0"
 HISTORY_KEY = "home_budget_history"
 CONF_COUNTRY = "country"
 CONF_TAX_MODE = "tax_mode"

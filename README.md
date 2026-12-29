@@ -13,9 +13,14 @@ Uses your Home Assistant country and currency. The interface is English. Screens
 
 ## What it does
 - **Bills:** paid or not paid from today's date, reset monthly; every 1, 2, 3, 6 or 12 months; per-month overrides.
+- **Account balance:** type it in, or link a Home Assistant sensor as the source (sensors are visible to every user).
 - **Free until your next income:** your balance minus what has to leave before the next pay arrives.
 - **Working days:** payments move to your country's next banking day, income to the previous one.
+- **Several budgets:** keep for example a joint and a private personal budget side by side. The owner chooses, per budget, which other Home Assistant users can view or edit it; a budget nobody is listed on is visible only to the owner. A **Combined** view adds up what you can open.
+- **Transfers between budgets:** plan money moving from one budget to another; the receiving side sees only the amount, the date and a name it chooses, never the other budget's names or balances.
+- **Goal planner:** how long a goal takes or how much to put away each month, whether the account can afford it, and saved scenarios that change nothing until you choose "Make it real".
 - **Loans:** balance rolls forward with monthly interest; edit any time to correct it; one-off extra payments.
+- **Credit cards:** a balance and optional limit, paid either as the statement in full each month or as a fixed amount with interest; shows what is still available. New spending is not tracked.
 - **What if:** see how a different monthly payment or a one-off changes a loan's end date and interest.
 - **Car PCP and instalment plans:** payments left, balloon or instalments, and a savings pot for each.
 - **Pockets:** accounts or pots that pay things, for example a bills pocket you top up monthly. Choose "Paid from" on a bill, loan or PCP; the pocket shows what its payments need each month, a suggested top-up, and from the balance you enter, the lowest point it reaches this month and any shortfall.
@@ -68,7 +73,7 @@ It is for finding things you missed, not for tracking accounts. Every file is pr
 - PDF reading has been tried on one bank's statements; regional CSV styles are tested only with made-up files. Reports of files that read wrongly are welcome (remove personal details first).
 
 ## Privacy
-- Only the chosen user can read or change the budget through Home Assistant. Anyone with access to your files or backups can read `/config/.storage/home_budget` and `home_budget_history`.
+- The user chosen at setup (the owner) can read and change every budget through Home Assistant; other users only get the budgets the owner grants. This is access control in the app: it does not hide the data from anyone who can read your files or backups. Anyone with access to your files or backups can read `/config/.storage/home_budget*` (one file per budget, plus `home_budget_budgets` and the history files).
 - Statements are read inside Home Assistant. Only transactions are kept, with IBANs, card and long reference numbers removed; delete any import at any time.
 - Price lookups send **only the ticker or ISIN** to Yahoo Finance.
 - A non-local AI receives your figures only if you confirm it.

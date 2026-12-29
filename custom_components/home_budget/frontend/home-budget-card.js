@@ -1,91 +1,168 @@
-const TABS = [["overview", "Overview"], ["bills", "Bills"], ["loans", "Loans"], ["savings", "Savings"], ["invest", "Invest"], ["income", "Income"], ["review", "Review"], ["import", "Import"]];
+const TABS = [["overview", "Overview"], ["bills", "Bills"], ["accounts", "Accounts"], ["loans", "Loans"], ["savings", "Savings"], ["invest", "Invest"], ["income", "Income"], ["plan", "Plan"], ["review", "Review"], ["import", "Import"], ["budgets", "Budgets"]];
+const BOTTOM = [["overview", "Home", "M3 11l9-8 9 8M5 10v10h14V10"], ["bills", "Bills", "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"], ["accounts", "Accounts", "M3 7a2 2 0 0 1 2-2h14v4M3 7v11a2 2 0 0 0 2 2h16V9H5a2 2 0 0 1-2-2ZM16 14h2"], ["plan", "Plan", "M4 20V10M10 20V4M16 20v-7M22 20H2"], ["more", "More", "M5 12h.01M12 12h.01M19 12h.01"]];
+const ICON = { overview: "M3 11l9-8 9 8M5 10v10h14V10", bills: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01", accounts: "M3 7a2 2 0 0 1 2-2h14v4M3 7v11a2 2 0 0 0 2 2h16V9H5a2 2 0 0 1-2-2ZM16 14h2", loans: "M12 2v20M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6", savings: "M19 5c-1.5 0-2.8 1.4-3 2-3.5-1.5-11-.3-11 5 0 1.8 0 3 2 4.5V20h4v-2h3v2h4v-5.5c1-.5 1.8-1.5 2-2.5h2v-4h-2.5c-.2-.7-.5-1.2-1.5-1.5ZM2 9v1c0 1.1.9 2 2 2h1", invest: "M23 6l-9.5 9.5-5-5L1 18M17 6h6v6", income: "M12 19V5M5 12l7-7 7 7", plan: "M4 20V10M10 20V4M16 20v-7M22 20H2", review: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z", import: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12", budgets: "M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8", more: "M5 12h.01M12 12h.01M19 12h.01" };
 const KIND = { etf: "ETF", share: "Shares", other: "Other" };
 const FREQ = { 1: "Monthly", 2: "Every 2 months", 3: "Every 3 months", 6: "Every 6 months", 12: "Yearly" };
+const SPLIT_COLORS = ["var(--hb-s0)", "var(--hb-s1)", "var(--hb-s2)", "var(--hb-s3)"];
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const toCents = (v) => Math.round(Number(String(v).replace(",", ".")) * 100);
 const fromCents = (c) => (c / 100).toFixed(2);
+const icon = (path, size = 20, width = 1.9) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
 
 const STYLE = `
 :host{display:block}
-ha-card,.card{display:block;padding:16px;background:var(--ha-card-background,var(--card-background-color,#fff));color:var(--primary-text-color,#111)}
-.wrap{max-width:760px;margin:0 auto}
-h2{margin:0 0 12px;font-size:20px;font-weight:500}
-.month{display:flex;align-items:center;gap:12px;margin-bottom:12px}
-.month h2{margin:0;flex:1;text-align:center}
-button:disabled{opacity:.3;cursor:default}
-h3{margin:20px 0 4px;font-size:14px;color:var(--secondary-text-color,#666);font-weight:500}
-nav{display:flex;gap:4px;overflow-x:auto;margin-bottom:16px}
-button{font:inherit;cursor:pointer;border:1px solid var(--divider-color,#ddd);background:transparent;color:inherit;border-radius:18px;padding:7px 14px;white-space:nowrap}
-button.on,button.primary{background:var(--primary-color,#03a9f4);border-color:var(--primary-color,#03a9f4);color:var(--text-primary-color,#fff)}
-button.danger{color:var(--error-color,#db4437)}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
-.tile{border:1px solid var(--divider-color,#ddd);border-radius:12px;padding:12px}
-.tile span,.sub{display:block;color:var(--secondary-text-color,#666);font-size:13px}
-.tile b{display:block;font-size:22px;font-weight:600;margin:2px 0}
-.neg{color:var(--error-color,#db4437)}
-.bar{height:8px;border-radius:4px;background:var(--divider-color,#ddd);overflow:hidden;margin:8px 0}
-.bar i{display:block;height:100%;background:var(--success-color,#43a047)}
-.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--divider-color,#ddd)}
-.row .main{flex:1;min-width:0;cursor:pointer}
-.row .main div{overflow:hidden;text-overflow:ellipsis}
-.amt{font-weight:600;text-align:right;white-space:nowrap}
-.chip{min-width:84px;padding:5px 10px;font-size:13px}
-.chip.paid{background:var(--success-color,#43a047);border-color:var(--success-color,#43a047);color:#fff}
-.chip.due{border-color:var(--warning-color,#ffa600)}
-.add{margin-top:14px}
-.warn{color:var(--warning-color,#ffa600)}
-.good{color:var(--success-color,#43a047)}
-.row.head{font-weight:600;margin-top:6px}
-.items{padding-left:16px}
-.items .amt{font-weight:400}
-.review{white-space:pre-wrap;line-height:1.5;border:1px solid var(--divider-color,#ddd);border-radius:12px;padding:12px}
-.error{color:var(--error-color,#db4437);margin:0 0 8px}
-dialog{border:1px solid var(--divider-color,#ddd);border-radius:16px;padding:20px;width:min(360px,calc(100vw - 64px));background:var(--card-background-color,#fff);color:var(--primary-text-color,#111)}
-fieldset{border:1px solid var(--divider-color,#ddd);border-radius:12px;margin:10px 0;padding:0 12px 10px}
+.shell{container-type:inline-size}
+.shell{--hb-accent:#0E7C66;--hb-on-accent:#fff;--hb-bg:var(--primary-background-color,#F2F4F7);--hb-card:var(--card-background-color,#fff);--hb-text:var(--primary-text-color,#0F1B2D);--hb-muted:var(--secondary-text-color,#566274);--hb-line:var(--divider-color,#E3E7ED);--hb-soft:rgba(127,127,127,.12);--hb-hero:#0F1B2D;--hb-good:#0B6B57;--hb-good-bg:#E2F4EE;--hb-warn:#8A4B0B;--hb-warn-bg:#FCEBD3;--hb-bad:#B3261E;--hb-s0:#1B2B4B;--hb-s1:#D9822B;--hb-s2:#3FB8A5;--hb-s3:#A9C7F0}
+.shell.dark{--hb-accent:#3FB8A5;--hb-on-accent:#06251F;--hb-hero:#1B2A44;--hb-good:#7FE3C6;--hb-good-bg:#14463B;--hb-warn:#F2C078;--hb-warn-bg:#4A3213;--hb-bad:#F2A59E;--hb-s0:#7FA6E8}
+ha-card{display:block;background:var(--hb-bg);color:var(--hb-text);overflow:hidden;box-shadow:none}
+.app{display:flex;flex-direction:column;min-height:560px}
+.side{display:none}
+.col{flex:1;min-width:0;padding:16px 16px 24px;display:flex;flex-direction:column;gap:16px}
+.wrap{display:flex;flex-direction:column;gap:14px;max-width:1180px;width:100%}
+.tabbar{position:sticky;bottom:0;z-index:2;display:flex;justify-content:space-around;background:var(--hb-card);border-top:1px solid var(--hb-line);padding:6px 4px 10px}
+.tabbar button{flex:1;min-height:52px;border:0;background:transparent;color:var(--hb-muted);display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;font-weight:600;border-radius:12px;padding:4px 0}
+.tabbar button.on{color:var(--hb-accent);background:transparent;border:0}
+@container (min-width:900px){
+  .app{flex-direction:row}
+  .side{display:flex;flex-direction:column;gap:4px;flex:0 0 228px;box-sizing:border-box;background:var(--hb-card);border-right:1px solid var(--hb-line);padding:22px 12px}
+  .tabbar{display:none}
+  .col{padding:26px 34px 36px}
+}
+.brand{display:flex;align-items:center;gap:10px;padding:0 10px 16px;font-size:17px;font-weight:700}
+.brand i{width:34px;height:34px;border-radius:10px;background:var(--hb-accent);color:var(--hb-on-accent);display:flex;align-items:center;justify-content:center}
+.side button.nav{display:flex;align-items:center;gap:12px;width:100%;min-height:42px;border:0;border-radius:12px;background:transparent;color:var(--hb-muted);font-size:15px;font-weight:600;padding:0 12px;text-align:left}
+.side button.nav.on{background:var(--hb-good-bg);color:var(--hb-good)}
+.side .grow{flex:1}
+.side .who{border-top:1px solid var(--hb-line);padding:12px 10px 0;font-size:12px;color:var(--hb-muted)}
+.top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.top h1{margin:0;font-size:26px;font-weight:700;letter-spacing:-.4px}
+.top .date{font-size:13px;color:var(--hb-muted)}
+.seg{display:flex;background:var(--hb-soft);border-radius:14px;padding:4px;gap:2px;overflow-x:auto;max-width:100%}
+.seg button{flex:none;border:0;border-radius:11px;background:transparent;color:var(--hb-muted);font-weight:600;font-size:14px;min-height:38px;padding:0 13px;display:flex;align-items:center;gap:6px}
+.seg button.on{background:var(--hb-card);color:var(--hb-text);box-shadow:0 1px 3px rgba(15,27,45,.15)}
+.month{display:flex;align-items:center;gap:8px}
+.month h2{margin:0;font-size:15px;font-weight:600;min-width:130px;text-align:center}
+.month button{width:40px;height:40px;padding:0}
+h2{margin:0;font-size:17px;font-weight:700}
+h3{margin:18px 4px 6px;font-size:13px;color:var(--hb-muted);font-weight:700;text-transform:uppercase;letter-spacing:.5px}
+button{font:inherit;cursor:pointer;border:1px solid var(--hb-line);background:var(--hb-card);color:inherit;border-radius:22px;padding:0 16px;min-height:44px;white-space:nowrap}
+button:disabled{opacity:.35;cursor:default}
+button.on,button.primary{background:var(--hb-accent);border-color:var(--hb-accent);color:var(--hb-on-accent);font-weight:600}
+button.danger{color:var(--hb-bad)}
+button:focus-visible,summary:focus-visible,.main:focus-visible{outline:2px solid var(--hb-accent);outline-offset:2px}
+.hero{background:var(--hb-hero);color:#fff;border-radius:24px;padding:22px 24px;display:flex;flex-direction:column;gap:14px}
+.hero .label{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px;color:#B4BFD0}
+.hero .big{font-size:44px;font-weight:700;letter-spacing:-1.2px;line-height:1;font-variant-numeric:tabular-nums}
+.hero .big.neg{color:#F2A59E}
+.hero .pill{font-size:12px;font-weight:600;padding:5px 10px;border-radius:20px;background:#14463B;color:#7FE3C6}
+.hero .pill.warn{background:#4A3213;color:#F2C078}
+.hero .split{display:flex;height:10px;border-radius:5px;overflow:hidden;background:#24324A;gap:2px}
+.hero .split i{display:block}
+.hero .legend{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px;color:#B4BFD0;font-variant-numeric:tabular-nums}
+.hero button{background:rgba(255,255,255,.12);border-color:transparent;color:#fff;align-self:flex-start;min-height:40px}
+.quick{display:flex;justify-content:flex-start;gap:24px;padding:2px 4px}
+@container (max-width:899px){.quick{justify-content:space-between;gap:8px}}
+.quick button{display:flex;flex-direction:column;align-items:center;gap:8px;border:0;background:transparent;min-height:0;padding:0;width:68px;font-size:12px;font-weight:600;color:var(--hb-text);white-space:normal}
+.quick button i{width:52px;height:52px;border-radius:26px;background:var(--hb-card);color:var(--hb-accent);display:flex;align-items:center;justify-content:center;box-shadow:0 1px 2px rgba(15,27,45,.1)}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
+@container (min-width:760px){.grid2{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}}
+.card{background:var(--hb-card);border-radius:22px;padding:18px 20px;display:flex;flex-direction:column;gap:10px}
+.head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.head a,.head button.link{color:var(--hb-accent);font-size:13px;font-weight:600;text-decoration:none}
+.group{background:var(--hb-card);border-radius:22px;padding:2px 16px;display:flex;flex-direction:column}
+.group .row:last-child{border-bottom:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.tile{background:var(--hb-card);border-radius:20px;padding:14px 16px}
+.tile span,.sub{display:block;color:var(--hb-muted);font-size:13px}
+.tile b{display:block;font-size:22px;font-weight:700;margin:2px 0;letter-spacing:-.3px;font-variant-numeric:tabular-nums}
+.neg{color:var(--hb-bad)}
+.warn{color:var(--hb-warn)}
+.good{color:var(--hb-good)}
+.bar{height:8px;border-radius:4px;background:var(--hb-soft);overflow:hidden;margin:8px 0}
+.bar i{display:block;height:100%;background:var(--hb-accent);border-radius:4px}
+.row{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--hb-line)}
+.row .main{flex:1;min-width:0;cursor:pointer;border-radius:8px}
+.row .main div{overflow:hidden;text-overflow:ellipsis;font-weight:600;font-size:15px}
+.row .main .sub{font-weight:400}
+.dt{width:44px;height:48px;border-radius:12px;background:var(--hb-soft);display:flex;flex-direction:column;align-items:center;justify-content:center;flex:none}
+.dt b{font-size:16px;line-height:1.1}.dt span{font-size:11px;font-weight:700;color:var(--hb-muted);text-transform:uppercase}
+.amt{font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .amt .sub{font-weight:400}
-dialog{max-height:85vh;overflow-y:auto}
-label.toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--primary-text-color,#111);font-size:14px}
-input[type=checkbox][role=switch]{appearance:none;flex:none;width:44px;height:24px;margin:0;padding:0;border:0;border-radius:12px;background:var(--divider-color,#bbb);position:relative;cursor:pointer}
-input[type=checkbox][role=switch]::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.4);transition:left .15s}
-input[type=checkbox][role=switch]:checked{background:var(--primary-color,#03a9f4)}
-input[type=checkbox][role=switch]:checked::after{left:23px}
+.chip{min-width:84px;min-height:34px;padding:0 12px;font-size:13px;font-weight:600;border-radius:17px}
+.chip.paid{background:var(--hb-good-bg);border-color:transparent;color:var(--hb-good)}
+.chip.due{background:var(--hb-warn-bg);border-color:transparent;color:var(--hb-warn)}
+.add{margin-top:12px}
+.row.head{font-weight:600;margin-top:6px}
+.review{white-space:pre-wrap;line-height:1.5;background:var(--hb-card);border-radius:18px;padding:14px}
+.fold .review{background:transparent;padding:0}
+.error{color:var(--hb-bad);margin:0 0 8px}
+.ro{background:var(--hb-warn-bg);color:var(--hb-warn);border-radius:14px;padding:10px 14px;font-size:14px}
+dialog{border:0;border-radius:24px;padding:22px;width:min(400px,calc(100vw - 48px));background:var(--hb-card);color:var(--hb-text);max-height:88vh;overflow-y:auto;box-shadow:0 18px 60px rgba(0,0,0,.35)}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+fieldset{border:1px solid var(--hb-line);border-radius:14px;margin:10px 0;padding:0 12px 10px}
+label.toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px}
+input[type=checkbox][role=switch]{appearance:none;flex:none;width:46px;height:28px;margin:0;padding:0;border:0;border-radius:14px;background:var(--hb-line);position:relative;cursor:pointer}
+input[type=checkbox][role=switch]::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.4);transition:left .15s}
+input[type=checkbox][role=switch]:checked{background:var(--hb-accent)}
+input[type=checkbox][role=switch]:checked::after{left:21px}
+@media (prefers-reduced-motion:reduce){input[type=checkbox][role=switch]::after{transition:none}}
 [hidden]{display:none}
 table{width:100%;border-collapse:collapse;font-size:14px}
-td{padding:8px 4px;border-bottom:1px solid var(--divider-color,#ddd);vertical-align:top;overflow-wrap:anywhere}
+td{padding:8px 4px;border-bottom:1px solid var(--hb-line);vertical-align:top;overflow-wrap:anywhere}
 td.mark{width:16px;padding-left:0}
-td.amt{width:1%;padding-right:0;overflow-wrap:normal;font-weight:500}
+td.amt{width:1%;padding-right:0;padding-left:14px;overflow-wrap:normal;font-weight:500;white-space:nowrap}
 table.summary td{padding:6px 4px 6px 0}
 table.summary tr.total td{font-weight:700;font-size:16px;border-bottom-width:2px}
-.alert{border:1px solid var(--warning-color,#ffa600);border-radius:10px;padding:10px 12px;margin:8px 0;font-size:14px}
-.fold{border:1px solid var(--divider-color,#ddd);border-radius:12px;padding:0 12px;margin:8px 0}
-.fold summary{display:flex;align-items:center;gap:8px;padding:12px 0;list-style:none}
+.alert{background:var(--hb-warn-bg);color:var(--hb-warn);border-radius:14px;padding:10px 14px;margin:8px 0;font-size:14px}
+.fold{background:var(--hb-card);border-radius:20px;padding:0 16px;margin:8px 0}
+.fold summary{display:flex;align-items:center;gap:8px;padding:14px 0;list-style:none;cursor:pointer}
 .fold summary::-webkit-details-marker{display:none}
-.fold summary::before{content:"▸";color:var(--secondary-text-color,#666)}
+.fold summary::before{content:"▸";color:var(--hb-muted)}
 .fold[open] summary::before{content:"▾"}
-.fold .title{flex:1;font-weight:500}
+.fold .title{flex:1;font-weight:600}
 .fold .right{display:flex;align-items:center;gap:10px;white-space:nowrap}
 .fold table{margin-bottom:8px}
 .fold ul{margin:0 0 12px;padding-left:18px;line-height:1.5;font-size:14px}
 .fold .review{border:0;padding:0}
-.fold .add{margin:12px 0 0}
-.under{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0 10px;border-bottom:1px solid var(--divider-color,#ddd)}
+.fold .add{margin:12px 0 12px}
+.under{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0 12px;border-bottom:1px solid var(--hb-line)}
 .under .extra{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%}
-button.link{border:0;padding:2px 8px;font-size:13px;color:var(--secondary-text-color,#666)}
-table.compare th{font-size:12px;font-weight:500;color:var(--secondary-text-color,#666);text-align:right;padding:4px 0 4px 8px}
+button.link{border:0;background:transparent;padding:2px 8px;min-height:32px;font-size:13px;color:var(--hb-muted)}
+table.compare th{font-size:12px;font-weight:500;color:var(--hb-muted);text-align:right;padding:4px 0 4px 8px}
 table.compare td.amt{padding-left:8px;width:auto;text-align:right;white-space:nowrap}
 .wrap-text{overflow-wrap:anywhere}
 .row .under{border:0;padding-bottom:0}
 input[type=file]{padding:8px 0;border:0}
 details{margin:10px 0}
 summary{cursor:pointer;padding:6px 0}
-dialog::backdrop{background:rgba(0,0,0,.5)}
-label{display:block;margin:10px 0;font-size:13px;color:var(--secondary-text-color,#666)}
-input,select{box-sizing:border-box;width:100%;margin-top:4px;padding:9px;font:inherit;font-size:16px;border-radius:8px;border:1px solid var(--divider-color,#ddd);background:transparent;color:var(--primary-text-color,#111)}
-select option{background:var(--card-background-color,#fff)}
-input[type=checkbox]{width:auto;margin:0 8px 0 0;vertical-align:middle}
+label{display:block;margin:10px 0;font-size:13px;color:var(--hb-muted)}
+input,select{box-sizing:border-box;width:100%;margin-top:4px;padding:10px 12px;font:inherit;font-size:16px;border-radius:12px;border:1px solid var(--hb-line);background:transparent;color:var(--hb-text);min-height:44px}
+select option{background:var(--hb-card)}
+input[type=checkbox]{width:auto;min-height:0;margin:0 8px 0 0;vertical-align:middle}
 .actions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
 .actions .danger{margin-right:auto}
+.carousel{display:flex;gap:12px;overflow-x:auto;padding-bottom:4px}
+.carousel .card{flex:0 0 240px}
+.acct b{font-size:24px;font-weight:700;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
+.badge{align-self:flex-start;font-size:12px;font-weight:600;border-radius:12px;padding:4px 9px;background:var(--hb-good-bg);color:var(--hb-good)}
+.badge.warn{background:var(--hb-warn-bg);color:var(--hb-warn)}
+.donut{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+.donut .ring{position:relative;width:132px;height:132px;flex:none}
+.donut .ring div{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.donut .ring b{font-size:18px}
+.donut ul{list-style:none;margin:0;padding:0;flex:1;min-width:140px;display:flex;flex-direction:column;gap:10px;font-size:13px}
+.donut li{display:flex;align-items:center;gap:8px}
+.donut li i{width:10px;height:10px;border-radius:3px;flex:none}
+.donut li span{flex:1}
+.wrap>.head,.stack>.head{padding:0 4px}
+.stack{display:flex;flex-direction:column;gap:14px;min-width:0}
+.chart{width:100%;height:auto;display:block}
+.chart text{font-size:11px;fill:var(--hb-muted)}
+.more-list{display:grid;gap:8px}
+.more-list button{display:flex;align-items:center;gap:12px;min-height:52px;border-radius:16px;text-align:left}
+input[type=range]{padding:0;min-height:44px;accent-color:var(--hb-accent)}
+.big-num{font-size:34px;font-weight:700;letter-spacing:-.8px;font-variant-numeric:tabular-nums}
 `;
 
 class HomeBudgetCard extends HTMLElement {
@@ -94,8 +171,11 @@ class HomeBudgetCard extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._tab = "overview";
     this._data = null;
+    this._payload = null;
     this._error = "";
     this._open = {};
+    this._budget = null;
+    try { this._budget = localStorage.getItem("home_budget_current"); } catch (err) { /* private mode */ }
     this._onVisible = () => { if (!document.hidden) this._load(); };
   }
 
@@ -121,10 +201,37 @@ class HomeBudgetCard extends HTMLElement {
     clearInterval(this._timer);
   }
 
+  _combined() { return this._budget === "__combined"; }
+
+  // The budget a request is about. In the combined view nothing is changed, so any budget will do.
+  _current() { return this._combined() ? this._payload?.budget?.id : this._budget; }
+
+  _call(type, extra = {}) {
+    const budget = this._current();
+    return this._hass.callWS({ type: `home_budget/${type}`, ...(budget ? { budget } : {}), ...extra });
+  }
+
+  _readonly() { return this._payload?.budget?.level === "view"; }
+
+  _apply(payload) {
+    this._payload = payload;
+    this._data = payload.view;
+    if (!this._combined()) {
+      this._budget = payload.budget.id;
+      try { localStorage.setItem("home_budget_current", this._budget); } catch (err) { /* private mode */ }
+    }
+  }
+
   async _load() {
     if (this.shadowRoot.querySelector("dialog") || (this._tab === "import" && this._preview)) return;
     try {
-      this._data = await this._hass.callWS({ type: "home_budget/get" });
+      try { this._apply(await this._call("get")); }
+      catch (err) {
+        if (err.code !== "unauthorized" || !this._budget) throw err;
+        this._budget = null;  // that budget is gone or no longer shared: fall back to the first one
+        this._apply(await this._call("get"));
+      }
+      if (this._combined()) this._combinedData = await this._hass.callWS({ type: "home_budget/combined" });
       this._error = "";
     } catch (err) {
       if (err.code === "unauthorized") this._data = null;
@@ -134,12 +241,22 @@ class HomeBudgetCard extends HTMLElement {
   }
 
   async _change(action, args) {
-    this._data = await this._hass.callWS({ type: "home_budget/change", action, args });
+    this._apply(await this._call("change", { action, args }));
+    this._error = "";
+  }
+
+  async _manage(action, args) {
+    this._apply(await this._call("manage", { action, args }));
     this._error = "";
   }
 
   async _quick(action, args) {
     try { await this._change(action, args); } catch (err) { this._error = err.message; }
+    this._render();
+  }
+
+  async _quick2(fn) {
+    try { await fn(); } catch (err) { this._error = err.message; }
     this._render();
   }
 
@@ -151,68 +268,347 @@ class HomeBudgetCard extends HTMLElement {
     return new Date(`${iso.length === 7 ? `${iso}-01` : iso}T12:00:00`).toLocaleDateString(this._hass.locale?.language || navigator.language, opts);
   }
 
+  _dark() {
+    const color = getComputedStyle(this).getPropertyValue("--card-background-color").trim();
+    const m = color.match(/^#([0-9a-f]{6})$/i) || color.match(/^#([0-9a-f]{3})$/i);
+    if (m) {
+      const h = m[1].length === 3 ? [...m[1]].map((c) => c + c).join("") : m[1];
+      const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+      return 0.299 * r + 0.587 * g + 0.114 * b < 110;
+    }
+    const rgb = color.match(/\d+/g);
+    return rgb ? 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2] < 110 : !!this._hass?.themes?.darkMode;
+  }
+
+  _title() {
+    if (this._combined()) return "All budgets";
+    return (TABS.find(([id]) => id === this._tab) || [0, "Overview"])[1];
+  }
+
   _render() {
-    const d = this._data;
-    let body;
+    const d = this._data, p = this._payload;
+    let body, head = "", nav = "", bar = "";
     if (!d) body = `<p class="sub">${esc(this._error || "Loading…")}</p>`;
     else {
       const months = [...Object.keys(d.past).sort(), d.month];
       if (!months.includes(this._month)) this._month = d.month;
       const at = months.indexOf(this._month);
       const old = this._month !== d.month;
-      const title = `<div class="month"><button data-month="${months[at - 1] || ""}" ${at ? "" : "disabled"} aria-label="Previous month">‹</button>
+      const combined = this._combined();
+      const pick = (id, label, on, lock = "") => `<button data-budget="${id}" class="${on ? "on" : ""}">${lock}${esc(label)}</button>`;
+      const lock = icon("M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4", 14, 2);
+      const budgets = p.budgets.length > 1
+        ? `<div class="seg" role="group" aria-label="Budget">${p.budgets.map((b) => pick(b.id, b.name, !combined && b.id === p.budget.id, p.access && !p.access[b.id]?.view.length && !p.access[b.id]?.edit.length ? lock : "")).join("")}${pick("__combined", "Combined", combined)}</div>` : "";
+      const months_ = combined || this._tab === "budgets" || this._tab === "more" ? "" : `<div class="month"><button data-month="${months[at - 1] || ""}" ${at ? "" : "disabled"} aria-label="Previous month">‹</button>
         <h2>${esc(this._date(this._month, { month: "long", year: "numeric" }))}</h2>
         <button data-month="${months[at + 1] || ""}" ${old ? "" : "disabled"} aria-label="Next month">›</button></div>`;
-      body = old ? `${title}${this._past(d.past[this._month])}` : `${title}
-        <nav>${TABS.map(([id, label]) => `<button data-tab="${id}" class="${this._tab === id ? "on" : ""}">${label}</button>`).join("")}</nav>
-        ${this._error ? `<p class="error">${esc(this._error)}</p>` : ""}
-        ${this[`_${this._tab}`](d)}`;
+      head = `<div class="top"><div><span class="date">${esc(this._date(d.today, { weekday: "long", day: "numeric", month: "long" }))}</span><h1>${esc(this._title())}</h1></div>${budgets}${months_}</div>`;
+      const ro = this._readonly() && !combined ? `<p class="ro">You can look at this budget but not change it.</p>` : "";
+      const content = combined ? this._combinedView() : old && this._tab !== "budgets" ? this._past(d.past[this._month]) : this[`_${this._tab}`](d);
+      body = `${ro}${this._error ? `<p class="error">${esc(this._error)}</p>` : ""}${content}`;
+      const shown = TABS.filter(([id]) => id !== "budgets" || p.is_owner);
+      nav = `<aside class="side"><div class="brand"><i>${icon(ICON.overview, 20, 2)}</i>Home Budget</div>
+        ${shown.map(([id, label]) => `<button class="nav ${!combined && this._tab === id ? "on" : ""}" data-tab="${id}">${icon(ICON[id])}${label}</button>`).join("")}
+        <div class="grow"></div><div class="who">${esc(p.budget.name)}${p.budget.level === "view" ? " · view only" : ""}</div></aside>`;
+      const inMain = BOTTOM.some(([id]) => id === this._tab);
+      bar = `<nav class="tabbar" aria-label="Main">${BOTTOM.map(([id, label, path]) => `<button data-tab="${id}" class="${!combined && (this._tab === id || (id === "more" && !inMain)) ? "on" : ""}">${icon(path, 24)}${label}</button>`).join("")}</nav>`;
     }
-    this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card class="card"><div class="wrap">${body}</div></ha-card>`;
+    this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="shell ${this._dark() ? "dark" : ""}"><ha-card><div class="app">${nav}<div class="col">${head}<div class="wrap">${body}</div>${bar}</div></div></ha-card></div>`;
+    this._group();
     if (this._tab === "import" && d) this._wireImport();
-    this.shadowRoot.querySelectorAll("[data-fold]").forEach((el) => el.addEventListener("toggle", () => { this._open[el.dataset.fold] = el.open; }));
-    this.shadowRoot.querySelectorAll("[data-month]").forEach((el) => el.addEventListener("click", () => { if (el.dataset.month) { this._month = el.dataset.month; this._error = ""; this._render(); } }));
-    this.shadowRoot.querySelectorAll("[data-tab]").forEach((el) => el.addEventListener("click", () => { this._tab = el.dataset.tab; this._error = ""; this._render(); }));
-    this.shadowRoot.querySelectorAll("[data-do]").forEach((el) => el.addEventListener("click", () => this._action(el.dataset)));
+    if (this._tab === "plan" && d && !this._combined()) this._wirePlan();
+    const root = this.shadowRoot;
+    root.querySelectorAll("[data-fold]").forEach((el) => el.addEventListener("toggle", () => { this._open[el.dataset.fold] = el.open; }));
+    root.querySelectorAll("[data-month]").forEach((el) => el.addEventListener("click", () => { if (el.dataset.month) { this._month = el.dataset.month; this._error = ""; this._render(); } }));
+    root.querySelectorAll("[data-tab]").forEach((el) => el.addEventListener("click", () => { this._tab = el.dataset.tab; this._budget = this._combined() ? this._payload.budget.id : this._budget; this._error = ""; this._render(); window.scrollTo?.({ top: 0 }); }));
+    root.querySelectorAll("[data-budget]").forEach((el) => el.addEventListener("click", () => this._pickBudget(el.dataset.budget)));
+    root.querySelectorAll("[data-do]").forEach((el) => el.addEventListener("click", () => this._action(el.dataset)));
+  }
+
+  // Rows that follow each other sit together in one rounded card.
+  _group() {
+    const root = this.shadowRoot;
+    root.querySelectorAll(".wrap .row").forEach((row) => {
+      const before = row.previousElementSibling;
+      if (row.parentElement.closest(".group,.fold,.card,dialog") || (before && before.matches(".row,.under"))) return;
+      const group = document.createElement("div");
+      group.className = "group";
+      row.before(group);
+      let node = row;
+      while (node && node.matches(".row,.under")) { const next = node.nextElementSibling; group.append(node); node = next; }
+    });
+  }
+
+  async _pickBudget(id) {
+    this._budget = id;
+    this._tab = id === "__combined" ? "overview" : this._tab === "budgets" ? "overview" : this._tab;
+    this._past_imports = null;
+    this._error = "";
+    this._month = null;
+    try {
+      if (id === "__combined") {
+        this._apply(await this._hass.callWS({ type: "home_budget/get", budget: this._payload.budget.id }));
+        this._combinedData = await this._hass.callWS({ type: "home_budget/combined" });
+      } else this._apply(await this._call("get"));
+    } catch (err) { this._error = err.message; }
+    this._render();
   }
 
   _tile(label, value, note = "") {
     return `<div class="tile"><span>${label}</span><b class="${value < 0 ? "neg" : ""}">${this._money(value)}</b><span>${note}</span></div>`;
   }
 
+  _dateTile(iso) {
+    const d = new Date(`${iso}T12:00:00`);
+    return `<div class="dt"><b>${d.getDate()}</b><span>${esc(d.toLocaleDateString(this._hass.locale?.language || navigator.language, { month: "short" }))}</span></div>`;
+  }
+
   _overview(d) {
-    const t = d.totals, a = d.account;
-    const total = t.paid + t.to_pay;
-    let free;
-    const until = a && !a.stale ? (a.until ? `Free until ${this._date(a.until)}` : "Free this month") : "Free to spend";
-    if (!a) free = `<div class="tile"><span>${until}</span><b>–</b><span>Enter your bank balance</span></div>`;
-    else if (a.stale) free = `<div class="tile"><span>${until}</span><b>–</b><span class="warn">Balance is from ${esc(this._date(a.date))}. Update it.</span></div>`;
+    const t = d.totals, a = d.account, money = (c) => this._money(c), p = this._payload;
+    let hero;
+    if (!a) hero = `<div class="hero"><div class="label"><span>Free to spend</span></div><div class="big">–</div><span class="legend">Enter your balance to see what is free until your next income.</span><button data-do="account">Enter balance</button></div>`;
+    else if (a.stale) hero = `<div class="hero"><div class="label"><span>Free to spend</span><span class="pill warn">Out of date</span></div><div class="big">–</div><span class="legend">The balance is from ${esc(this._date(a.date))}. Update it to see what is free.</span><button data-do="account">Update balance</button></div>`;
     else {
+      const low = a.lowest.balance < 0;
+      const pct = a.balance > 0 ? Math.max(0, Math.min(100, (a.free / a.balance) * 100)) : 0;
       const later = a.still_to_leave - a.before_income;
-      free = this._tile(until, a.free, `${this._money(a.balance)} on ${esc(this._date(a.date))}, less ${this._money(a.before_income)} that leaves before ${a.until ? esc(this._date(a.until)) : "the month ends"}${later > 0 ? ` · ${this._money(later)} more leaves after` : ""}`);
+      hero = `<div class="hero"><div class="label"><span>${a.until ? `Free until ${esc(this._date(a.until, { weekday: "short", day: "numeric", month: "short" }))}` : "Free this month"}</span>
+        <span class="pill ${a.free < 0 || low ? "warn" : ""}">${a.free < 0 ? "Short" : low ? "Dips below zero" : "On track"}</span></div>
+        <div class="big ${a.free < 0 ? "neg" : ""}">${money(a.free)}</div>
+        <div class="split" aria-hidden="true"><i style="width:${pct}%;background:#3FB8A5"></i><i style="width:${100 - pct}%;background:#4B5B78"></i></div>
+        <div class="legend"><span>In account ${money(a.balance)}</span><span>Leaves first ${money(a.before_income)}${later > 0 ? ` · ${money(later)} later` : ""}</span></div>
+        <button data-do="account">Update balance</button></div>`;
     }
+    const many = p.budgets.length > 1;
+    const quick = [
+      ["new", "bill", "Add bill", "M12 5v14M5 12h14"],
+      many ? ["new", "transfer", "Transfer", ICON.income.replace("M12 19V5M5 12l7-7 7 7", "M17 3l4 4-4 4M3 11V9a2 2 0 0 1 2-2h16M7 21l-4-4 4-4M21 13v2a2 2 0 0 1-2 2H3")] : ["new", "income", "Add income", ICON.income],
+      ["account", "", "Balance", "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"],
+      ["tab", "import", "Import", ICON.import],
+      ["tab", "plan", "Plan", ICON.plan],
+    ].map(([what, kind, label, path]) => `<button data-do="${what}" ${what === "tab" ? `data-id="${kind}"` : `data-kind="${kind}"`}><i>${icon(path, 22)}</i>${label}</button>`).join("");
+
+    const total = t.paid + t.to_pay;
     const upcoming = [
       ...[...d.bills.map((r) => ({ ...r, kind: "bill" })), ...this._loanRows(d)]
         .filter((r) => r.due_this_month && !r.paid).map((r) => [r.due, this._payRow(r, r.kind)]),
       ...[...this._planRows(d), ...this._extraRows(d)].filter((r) => !r.paid).map((r) => [r.due, r.html]),
+      ...d.transfers.filter((r) => r.due_this_month && !r.paid).map((r) => [r.due, this._payRow(r, "transfer")]),
     ].sort((x, y) => x[0].localeCompare(y[0]));
-    const asides = d.plans.filter((p) => p.planned && !p.done);
-    return `<div class="tiles">
-        ${this._tile("Paid this month", t.paid, `of ${this._money(total)}`)}
-        ${this._tile("Still to pay", t.to_pay, "bills and loans")}
-        ${d.holdings.length ? this._tile("Investments", d.portfolio.value, `${d.portfolio.gain >= 0 ? "+" : ""}${this._money(d.portfolio.gain)} on ${this._money(d.portfolio.cost)}`) : ""}
-        ${this._tile("Monthly leftover", t.leftover, d.income_plan.everyday ? `${this._money(d.income_plan.spare)} spare after everyday spending` : "still has to cover food, clothes etc.")}
-        ${free}
-      </div>
-      <div class="bar"><i style="width:${total ? (t.paid / total) * 100 : 0}%"></i></div>
-      <button data-do="account">Update bank balance</button>
-      <h3>Still to pay this month</h3>
-      ${upcoming.map((r) => r[1]).join("") || `<p class="sub">Nothing left to pay.</p>`}
+    const asides = d.plans.filter((x) => x.planned && !x.done);
+    const left = `<div class="head"><h2>Coming up</h2><button class="link" data-do="tab" data-id="bills">See all</button></div>
+      ${upcoming.slice(0, 8).map((r) => r[1]).join("") || `<p class="sub">Nothing left to pay this month.</p>`}
+      ${upcoming.length > 8 ? `<p class="sub">${upcoming.length - 8} more on the Bills page.</p>` : ""}
       ${this._investRows(d, false)}
-      ${asides.length ? `<h3>Still to put aside</h3>${asides.map((p) => `<div class="row">${this._asideChip(p)}<div class="main" data-do="edit" data-kind="plan" data-id="${p.id}"><div>${esc(p.name)}</div>${this._transferLine(p)}</div><div class="amt">${this._money(p.planned)}</div></div>`).join("")}` : ""}
-      <h3>This month</h3>
-      ${[["Income", t.income], ["Bills", t.bills], ["Loan and plan payments", t.loan_payments], ["Planned savings", t.savings_planned], ["Regular investing", t.investing], ["Total debt", t.debt], ["Total saved", t.saved], ["Investments value", d.portfolio.value]]
-        .map(([l, v]) => `<div class="row"><div class="main">${l}</div><div class="amt">${this._money(v)}</div></div>`).join("")}`;
+      ${asides.length ? `<h3>Still to put aside</h3>${asides.map((x) => `<div class="row">${this._asideChip(x)}<div class="main" data-do="edit" data-kind="plan" data-id="${x.id}"><div>${esc(x.name)}</div>${this._transferLine(x)}</div><div class="amt">${money(x.planned)}</div></div>`).join("")}` : ""}`;
+
+    const accts = [
+      { name: d.account_meta.name || "Current account", bal: a ? money(a.balance) : "–",
+        note: !a ? "No balance yet" : a.stale ? "Update the balance" : a.lowest.balance < 0 ? `Dips to ${money(a.lowest.balance)}` : `Lowest ${money(a.lowest.balance)}`, warn: !a || a.stale || a.lowest.balance < 0 },
+      ...d.pockets.map((x) => ({ name: x.name, bal: x.balance === null ? "–" : money(x.balance),
+        note: x.balance === null ? "No balance yet" : x.stale ? "Update the balance" : x.lowest.short ? `Short by ${money(x.lowest.short)}` : "Covers this month", warn: x.balance === null || x.stale || !!x.lowest.short })),
+    ];
+    const accounts = `<div class="card"><div class="head"><h2>Accounts</h2><button class="link" data-do="tab" data-id="accounts">Details</button></div>
+      ${accts.map((x) => `<div class="row" style="border-color:var(--hb-line)"><div class="main"><div>${esc(x.name)}</div><span class="badge ${x.warn ? "warn" : ""}" style="display:inline-block;margin-top:4px">${esc(x.note)}</span></div><div class="amt">${x.bal}</div></div>`).join("")}</div>`;
+
+    const parts = [["Bills", t.bills], ["Loans and plans", t.loan_payments], ["Savings", t.savings_planned], ["Investing", t.investing], ["Transfers", t.transfers_out]].filter(([, v]) => v > 0);
+    const sum = parts.reduce((n, [, v]) => n + v, 0);
+    let offset = 0;
+    const ring = parts.map(([, v], i) => { const len = (v / sum) * 326.7; const c = `<circle cx="66" cy="66" r="52" style="stroke:${SPLIT_COLORS[i % 4]}" stroke-dasharray="${Math.max(len - 1.6, 0.1).toFixed(1)} 326.7" stroke-dashoffset="${(-offset).toFixed(1)}"/>`; offset += len; return c; }).join("");
+    const donut = sum ? `<div class="card"><h2>Where ${esc(this._date(d.month, { month: "long" }))} goes</h2><div class="donut">
+      <div class="ring"><svg width="132" height="132" viewBox="0 0 132 132" role="img" aria-label="Planned split of this month"><g transform="rotate(-90 66 66)" fill="none" stroke-width="16">${ring}</g></svg><div><b>${money(sum)}</b><span class="sub">planned</span></div></div>
+      <ul>${parts.map(([l, v], i) => `<li><i style="background:${SPLIT_COLORS[i % 4]}"></i><span>${esc(l)}</span><b>${Math.round((v / sum) * 100)}%</b></li>`).join("")}</ul></div>
+      <div class="bar"><i style="width:${total ? (t.paid / total) * 100 : 0}%"></i></div><span class="sub">${money(t.paid)} paid of ${money(total)}</span></div>` : "";
+
+    const warn = d.checks.find((c) => c.level === "warn");
+    const note = `<div class="card"><h2>${warn ? "Needs a look" : "Looking fine"}</h2><p style="margin:0;line-height:1.5">${esc(warn ? warn.text : "Nothing in this month's checks needs attention.")}</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" data-do="tab" data-id="review">Open review</button><button data-do="tab" data-id="plan">Try in Plan</button></div></div>`;
+
+    const summary = `<div class="card"><h2>This month</h2>${[["Income", t.income], ["Bills", t.bills], ["Loan and plan payments", t.loan_payments], ["Planned savings", t.savings_planned], ["Regular investing", t.investing], ...(t.transfers_out ? [["Sent to other budgets", t.transfers_out]] : []), ["Monthly leftover", t.leftover], ["Total debt", t.debt], ["Total saved", t.saved]]
+      .map(([l, v]) => `<div class="row" style="padding:8px 0"><div class="main" style="cursor:default"><div style="font-weight:500">${l}</div></div><div class="amt ${v < 0 ? "neg" : ""}">${money(v)}</div></div>`).join("")}</div>`;
+    return `${hero}<div class="quick">${quick}</div>
+      <div class="grid2"><div class="stack">${left}</div><div class="stack">${accounts}${donut}${note}${summary}</div></div>`;
+  }
+
+  _combinedView() {
+    const c = this._combinedData, money = (v) => this._money(v);
+    if (!c) return `<p class="sub">Loading…</p>`;
+    const hero = `<div class="hero"><div class="label"><span>Free across your budgets</span></div><div class="big ${c.free !== null && c.free < 0 ? "neg" : ""}">${c.free === null ? "–" : money(c.free)}</div>
+      <div class="legend"><span>${c.balance === null ? "No balances entered" : `Total in accounts ${money(c.balance)}`}</span><span>Still to pay ${money(c.to_pay)}</span></div>
+      <span class="legend">Money moving between your budgets is counted once.</span></div>`;
+    const cards = c.budgets.map((b) => `<button class="card acct" data-budget="${b.id}" style="text-align:left;align-items:stretch;white-space:normal"><span class="sub">${esc(b.name)}</span><b>${b.balance === null ? "–" : money(b.balance)}</b>
+      <span class="badge ${b.free !== null && b.free < 0 ? "warn" : ""}">${b.free === null ? "Enter a balance" : `Free ${money(b.free)}${b.until ? ` until ${esc(this._date(b.until))}` : ""}`}</span></button>`).join("");
+    const rows = c.upcoming.map((r) => `<div class="row">${this._dateTile(r.due)}<div class="main" style="cursor:default"><div>${esc(r.name)}</div><span class="sub">${esc(r.budget_name)}</span></div><div class="amt">${money(r.amount)}</div></div>`).join("");
+    return `${hero}<div class="carousel" style="flex-wrap:wrap">${cards}</div><h3>Coming up</h3>${rows || `<p class="sub">Nothing left to pay.</p>`}`;
+  }
+
+  _more(d) {
+    const shown = TABS.filter(([id]) => !BOTTOM.some(([b]) => b === id) && (id !== "budgets" || this._payload.is_owner));
+    return `<div class="more-list">${shown.map(([id, label]) => `<button data-tab="${id}">${icon(ICON[id])}${label}</button>`).join("")}</div>`;
+  }
+
+  _accounts(d) {
+    const a = d.account, meta = d.account_meta, s = d.sensor, money = (c) => this._money(c), many = this._payload.budgets.length > 1;
+    const day = (iso) => this._date(iso, { weekday: "short", day: "numeric", month: "short" });
+    const badges = a && !a.stale ? `<span class="badge ${a.free < 0 ? "warn" : ""}">Free ${money(a.free)}${a.until ? ` until ${esc(this._date(a.until))}` : ""}</span>
+      <span class="badge ${a.lowest.balance < 0 ? "warn" : ""}">Lowest ${money(a.lowest.balance)} on ${esc(day(a.lowest.date))}</span>` : "";
+    const sensor = s ? `<span class="sub">${esc(s.entity)} reads ${esc(s.state ?? "unavailable")}${s.changed ? ` (${esc(this._date(s.changed.slice(0, 10)))})` : ""}</span>
+      ${s.cents !== null && (!a || s.cents !== a.balance) ? `<button class="chip due" data-do="usesensor" data-cents="${s.cents}">Use ${money(s.cents)} as the balance</button>` : ""}` : "";
+    const main = `<div class="card acct"><div class="head"><span class="sub">${esc(meta.name || "Current account")}</span><button class="link" data-do="accountmeta">Edit</button></div>
+      <b>${a ? money(a.balance) : "–"}</b>
+      <span class="sub">${a ? (a.stale ? `Entered ${esc(this._date(a.date))}: out of date` : `Entered ${esc(this._date(a.date))}`) : "No balance entered yet"}</span>
+      ${badges}${sensor}
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" data-do="account">Update balance</button></div></div>`;
+    let chart = "", events = "";
+    if (a && !a.stale) {
+      const start = new Date(`${a.date}T12:00:00`).getTime(), end = new Date(`${d.month}-01T12:00:00`);
+      const finish = new Date(end.getFullYear(), end.getMonth() + 1, 0, 12).getTime(), span = Math.max(finish - start, 1);
+      const pts = [[a.date, a.balance], ...a.events.map((e) => [e.date, e.balance])];
+      const lo = Math.min(0, ...pts.map((q) => q[1])), hi = Math.max(1, ...pts.map((q) => q[1]));
+      const X = (iso) => 4 + ((Math.max(Math.min(new Date(`${iso}T12:00:00`).getTime(), finish), start) - start) / span) * 512;
+      const Y = (v) => 14 + (1 - (v - lo) / (hi - lo)) * 112;
+      let path = `M${X(pts[0][0]).toFixed(1)} ${Y(pts[0][1]).toFixed(1)}`;
+      pts.slice(1).forEach(([iso, v], i) => { path += `H${X(iso).toFixed(1)}V${Y(v).toFixed(1)}`; });
+      path += `H516`;
+      const lowX = X(a.lowest.date), lowY = Y(a.lowest.balance);
+      chart = `<div class="card"><div class="head"><h2>This month's projection</h2><span class="sub">${esc(this._date(a.date))} to ${esc(this._date(new Date(finish).toISOString().slice(0, 10)))}</span></div>
+        <svg class="chart" viewBox="0 0 520 164" role="img" aria-label="Projected balance for the rest of the month: lowest ${esc(money(a.lowest.balance))}, ${esc(money(a.end))} at the end">
+          ${lo < 0 ? `<line x1="0" x2="520" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--hb-bad)" stroke-dasharray="3 4"/>` : `<line x1="0" x2="520" y1="130" y2="130" stroke="var(--hb-line)"/>`}
+          <path d="${path}" fill="none" stroke="var(--hb-accent)" stroke-width="2.5" stroke-linejoin="round"/>
+          <circle cx="${lowX.toFixed(1)}" cy="${lowY.toFixed(1)}" r="5" fill="var(--hb-card)" stroke="${a.lowest.balance < 0 ? "var(--hb-bad)" : "var(--hb-warn)"}" stroke-width="2.5"/>
+          <text text-anchor="end" x="${Math.min(Math.max(lowX, 110), 516).toFixed(1)}" y="${Math.min(lowY + 20, 150).toFixed(1)}">Lowest ${esc(money(a.lowest.balance))}</text>
+          <text x="4" y="158">${esc(this._date(a.date))}</text><text text-anchor="end" x="516" y="158">${esc(this._date(new Date(finish).toISOString().slice(0, 10)))}</text>
+        </svg></div>`;
+      events = a.events.length ? `<div class="card"><h2>What moves</h2><table>${a.events.map((e) => `<tr><td>${esc(day(e.date))}</td><td>${esc(e.label)}</td><td class="amt ${e.amount < 0 ? "" : "good"}">${money(e.amount)}</td><td class="amt ${e.balance < 0 ? "neg" : ""}">${money(e.balance)}</td></tr>`).join("")}</table></div>` : "";
+    }
+    const transfers = many ? `<h3>Transfers to other budgets</h3>${d.transfers.map((r) => this._payRow(r, "transfer")).join("") || `<p class="sub">Plan money you send to another budget, like a monthly top-up to the joint account.</p>`}
+      <button class="add" data-do="new" data-kind="transfer">Add transfer</button>` : "";
+    const arriving = d.incomes.filter((r) => r.transfer);
+    return `<div class="grid2"><div class="stack">${main}${chart}${events}</div><div class="stack">
+      ${this._pockets(d, false)}
+      <button class="add" data-do="new" data-kind="pocket">${d.pockets.length ? "Add another pocket" : "Add a pocket for bills"}</button>
+      ${arriving.length ? `<h3>Arriving from other budgets</h3>${arriving.map((r) => this._payRow(r, "income")).join("")}` : ""}
+      ${transfers}</div></div>`;
+  }
+
+  _plan(d) {
+    const g = this._goal = this._goal || { target: "", saved: "0", mode: "monthly", monthly: "", by: "" };
+    const input = (label, name, value, attrs) => `<label>${label}<input name="${name}" data-g="${name}" value="${esc(value)}" ${attrs}></label>`;
+    const scenarios = d.scenarios.map((s) => `<div class="row"><div class="main" data-do="scenarioopen" data-id="${s.id}"><div>${esc(s.name)}</div><span class="sub">${this._money(s.args.target)}${s.args.monthly ? ` at ${this._money(s.args.monthly)} a month` : ` by ${esc(this._date(s.args.by, { month: "short", year: "numeric" }))}`}</span></div>
+      <button class="link" data-do="scenariodel" data-id="${s.id}" aria-label="Delete scenario">✕</button></div>`).join("");
+    return `<div class="grid2"><div class="stack"><div class="card"><h2>Savings goal</h2>
+        <p class="sub" style="margin:0">Nothing here changes your budget until you choose "Make it real".</p>
+        ${input("Goal amount", "target", g.target, `type="number" step="0.01" min="0" inputmode="decimal"`)}
+        ${input("Already saved", "saved", g.saved, `type="number" step="0.01" min="0" inputmode="decimal"`)}
+        <label>I know<select name="mode" data-g="mode"><option value="monthly" ${g.mode === "monthly" ? "selected" : ""}>How much I can put away each month</option><option value="by" ${g.mode === "by" ? "selected" : ""}>When I want it by</option></select></label>
+        ${g.mode === "monthly" ? input("Put away each month", "monthly", g.monthly, `type="number" step="0.01" min="0" inputmode="decimal"`) : input("Want it by (month)", "by", g.by, `type="month"`)}
+        <div data-goal-result>${this._goalResultHtml()}</div>
+        <div class="actions" style="justify-content:flex-start"><button class="primary" data-do="goalreal" ${this._goalResult ? "" : "disabled"}>Make it real</button><button data-do="goalsave" ${this._goalResult ? "" : "disabled"}>Save as scenario</button></div></div></div>
+      <div class="stack"><h3 style="margin-top:0">Saved scenarios</h3>${scenarios || `<p class="sub">Save a goal to compare it later.</p>`}
+        <h3>Loans</h3><p class="sub" style="margin:0 4px">To try extra payments on a loan, open Loans and choose "What if…".</p></div></div>`;
+  }
+
+  _goalArgs() {
+    const g = this._goal;
+    const args = { target: toCents(g.target), saved: toCents(g.saved || 0) };
+    if (g.mode === "monthly") args.monthly = toCents(g.monthly);
+    else args.by = g.by;
+    return args;
+  }
+
+  _goalResultHtml() {
+    const r = this._goalResult, money = (c) => this._money(c);
+    if (this._goalError) return `<p class="warn">${esc(this._goalError)}</p>`;
+    if (!r) return `<p class="sub">Enter an amount to see how it fits.</p>`;
+    const reach = this._date(r.reach, { month: "long", year: "numeric" });
+    return `<div class="big-num">${money(r.monthly)} <span class="sub" style="display:inline">&nbsp;a month</span></div>
+      <span class="sub">${r.needed ? `${r.months} month${r.months === 1 ? "" : "s"} to put away ${money(r.needed)}, reaching it in ${esc(reach)}.` : "Already there."}</span>
+      <span class="badge ${r.affordable ? "" : "warn"}">${r.affordable ? "Fits this month's plan" : "Does not fit this month's plan"}</span>
+      <span class="sub">Leftover after: ${money(r.leftover_after)} (was ${money(r.leftover)})${r.free_after === null ? "" : ` · Free after: ${money(r.free_after)} (was ${money(r.free_now)})`}</span>`;
+  }
+
+  _wirePlan() {
+    this.shadowRoot.querySelectorAll("[data-g]").forEach((el) => el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => {
+      this._goal[el.dataset.g] = el.value;
+      if (el.tagName === "SELECT") return this._render();
+      clearTimeout(this._goalTimer);
+      this._goalTimer = setTimeout(() => this._goalRun(), 300);
+    }));
+    if (this._goal.target && !this._goalResult && !this._goalError) this._goalRun();
+  }
+
+  async _goalRun() {
+    const g = this._goal;
+    try {
+      if (!g.target || (g.mode === "monthly" ? !g.monthly : !g.by)) throw new Error("");
+      this._goalResult = await this._call("goal", { args: this._goalArgs() });
+      this._goalError = "";
+    } catch (err) { this._goalResult = null; this._goalError = err.message || ""; }
+    const slot = this.shadowRoot.querySelector("[data-goal-result]");
+    if (slot) slot.innerHTML = this._goalResultHtml();
+    this.shadowRoot.querySelectorAll("[data-do=goalreal],[data-do=goalsave]").forEach((b) => { b.disabled = !this._goalResult; });
+  }
+
+  _budgets(d) {
+    const p = this._payload, many = p.budgets.length > 1;
+    const people = (ids) => ids.map((id) => p.users.find((u) => u.id === id)?.name || "Someone").join(", ");
+    const rows = p.budgets.map((b) => {
+      const ac = p.access[b.id] || { view: [], edit: [] };
+      const who = !ac.view.length && !ac.edit.length ? "Only you" : [ac.edit.length ? `Can change: ${people(ac.edit)}` : "", ac.view.length ? `Can look: ${people(ac.view)}` : ""].filter(Boolean).join(" · ");
+      return `<div class="row"><div class="main" data-do="baccess" data-id="${b.id}"><div>${esc(b.name)}</div><span class="sub">${esc(who)}</span></div><button data-do="baccess" data-id="${b.id}">Edit</button></div>`;
+    }).join("");
+    return `<p class="sub" style="margin:0 4px">Each budget has its own bills, loans and balances. You choose who can open it. Only you can change this page.</p>
+      ${rows}
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" data-do="badd">Add a budget</button>${p.budgets.some((b) => b.name.toLowerCase() === "personal") ? "" : `<button data-do="bpersonal">Add my personal budget (only me)</button>`}</div>
+      <h3>Good to know</h3>
+      <p class="sub" style="margin:0 4px">Access is checked inside Home Assistant, so others get an error and never see the budget. The data is still stored in Home Assistant's files, so anyone who can read those files or its backups could read it. Use the Combined switch above to see your budgets together. To move an item to another budget, open it and change "Belongs to".</p>`;
+  }
+
+  _budgetForm(rec) {
+    const p = this._payload, ac = rec ? p.access[rec.id] : { view: [], edit: [] };
+    const others = p.users.filter((u) => !u.owner);
+    const level = (u) => (ac.edit.includes(u.id) ? "edit" : ac.view.includes(u.id) ? "view" : "");
+    const fields = this._field("Name", "name", rec ? rec.name : "", `maxlength="40" required`)
+      + (others.length ? `<p class="sub">Who else can open it? You always can.</p>${others.map((u) => `<label>${esc(u.name)}<select name="u:${u.id}">${[["", "Cannot open it"], ["view", "Can look"], ["edit", "Can look and change"]].map(([v, l]) => `<option value="${v}" ${v === level(u) ? "selected" : ""}>${l}</option>`).join("")}</select></label>`).join("")}` : `<p class="sub">There are no other Home Assistant users yet. Add one in Settings, People, and they can be given access here. Non-admin users need the dashboard to be visible to them.</p>`);
+    const pick = (f, want) => others.filter((u) => f.namedItem(`u:${u.id}`).value === want).map((u) => u.id);
+    this._dialog(`${rec ? "Edit" : "Add"} budget`, fields, async (f) => {
+      const name = f.namedItem("name").value, view = pick(f, "view"), edit = pick(f, "edit");
+      if (!rec) return this._manage("add", { name, view, edit });
+      if (name !== rec.name) await this._manage("rename", { id: rec.id, name });
+      await this._manage("access", { id: rec.id, view, edit });
+    }, rec && p.budgets.length > 1 ? () => this._manage("delete", { id: rec.id }) : null);
+  }
+
+  _inboundForm(r) {
+    this._dialog("Money arriving from another budget",
+      `<p class="sub">${this._money(r.month_amount)} on ${esc(this._date(r.due))}. You only see the amount and the date. Choose what to call it here.</p>` + this._field("Name", "label", r.name === "Transfer in" ? "" : r.name, `maxlength="40" placeholder="Transfer in"`),
+      (f) => this._change("inbound_label", { key: r.id.slice(3), label: f.namedItem("label").value }));
+  }
+
+  _transferForm(item) {
+    const i = item || {}, month = this._data.month, p = this._payload;
+    const targets = p.budgets.filter((b) => b.id !== this._current());
+    const fields = this._field("Name (only you see this)", "name", i.name, `maxlength="80" required`)
+      + this._moneyField("Amount", "amount", i.amount, `min="0" required`)
+      + this._field("Day of month it is sent", "day", i.day, `type="number" min="1" max="31" required`)
+      + `<label>How often<select name="every">${Object.entries(FREQ).map(([v, l]) => `<option value="${v}" ${Number(v) === (i.every || 1) ? "selected" : ""}>${l}</option>`).join("")}</select></label>`
+      + this._field("A month it falls due (only matters if not monthly)", "anchor", i.anchor || month, `type="month" required`)
+      + `<label>Send to<select name="to_budget">${targets.map((b) => `<option value="${b.id}" ${b.id === i.to_budget ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select></label>`
+      + `<p class="sub">The other budget sees only the amount and the date, under a name it chooses. It never sees this account's name or balance.</p>`
+      + (item && item.due_this_month ? this._moneyField("Different amount this month only (optional)", "month_amount", item.amount_changed ? item.month_amount : null, `min="0"`) : "");
+    this._dialog(`${item ? "Edit" : "Add"} transfer`, fields, async (f) => {
+      const v = (n) => f.namedItem(n).value;
+      await this._change("save", { kind: "transfer", item: { ...(item ? { id: item.id } : {}), name: v("name"), amount: toCents(v("amount")), day: Number(v("day")), every: Number(v("every")), anchor: v("anchor"), to_budget: v("to_budget") } });
+      if (item && f.namedItem("month_amount")) await this._change("set_month_amount", { kind: "transfer", id: item.id, period: item.period, amount: v("month_amount") === "" ? null : toCents(v("month_amount")) });
+    }, item ? () => this._change("delete", { kind: "transfer", id: item.id }) : null);
+  }
+
+  _accountMetaForm() {
+    const m = this._data.account_meta;
+    this._dialog("Account", this._field("Name", "name", m.name || "Current account", `maxlength="80" required`)
+      + this._field("Balance sensor (optional)", "sensor", m.sensor, `placeholder="sensor.my_bank_balance" pattern="[a-z_]+\\.[a-z0-9_]+"`)
+      + `<p class="sub">A linked sensor is only shown next to the balance, with a button to use it. Home Assistant sensors can be seen by every user, so do not link a private account's sensor if that matters.</p>`,
+      (f) => this._change("account_meta", { name: f.namedItem("name").value, sensor: f.namedItem("sensor").value }));
   }
 
   _past(m) {
@@ -250,13 +646,15 @@ class HomeBudgetCard extends HTMLElement {
   }
 
   _payRow(r, kind) {
-    const income = kind === "income";
-    const label = r.paid ? (income ? "Received" : "Paid") : (income ? "Expected" : "Not paid");
-    const chip = r.due_this_month
-      ? `<button class="chip ${r.paid ? "paid" : "due"}" data-do="toggle" data-kind="${kind}" data-id="${r.id}" data-period="${r.period}">${label}${r.manual ? " ✎" : ""}</button>`
-      : `<span class="chip sub">Not this month</span>`;
-    const detail = [this._date(r.due, { weekday: "short", day: "numeric", month: "short" }), r.moved ? "moved to a working day" : "", r.pocket_name ? `from ${r.pocket_name}` : "", kind === "loan" ? "Loan" : r.every > 1 ? FREQ[r.every] : "", r.amount_changed ? "amount changed this month" : "", r.estimate || ""].filter(Boolean).join(" · ");
-    return `<div class="row">${chip}<div class="main" data-do="edit" data-kind="${kind}" data-id="${r.id}" data-period="${r.period}"><div>${esc(r.name)}</div><span class="sub">${esc(detail)}</span></div><div class="amt">${this._money(r.due_this_month ? r.month_amount : r.amount)}</div></div>`;
+    const income = kind === "income", transfer = kind === "transfer", inbound = income && r.transfer;
+    const label = r.paid ? (transfer ? "Sent" : income ? "Received" : "Paid") : (transfer ? "Not sent" : income ? "Expected" : "Not paid");
+    const chip = inbound ? `<span class="chip ${r.paid ? "paid" : "due"}">${label}</span>`
+      : r.due_this_month
+        ? `<button class="chip ${r.paid ? "paid" : "due"}" data-do="toggle" data-kind="${kind}" data-id="${r.id}" data-period="${r.period}">${label}${r.manual ? " ✎" : ""}</button>`
+        : `<span class="chip sub">Not this month</span>`;
+    const detail = [this._date(r.due, { weekday: "short", day: "numeric", month: "short" }), r.moved ? "moved to a working day" : "", r.pocket_name ? `from ${r.pocket_name}` : "", kind === "loan" ? "Loan" : inbound ? "from another budget" : r.every > 1 ? FREQ[r.every] : "", transfer ? `to ${this._payload.budgets.find((b) => b.id === r.to_budget)?.name || "another budget"}` : "", r.amount_changed ? "amount changed this month" : "", r.estimate || ""].filter(Boolean).join(" · ");
+    const open = inbound ? `data-do="inboundlabel" data-id="${r.id}"` : `data-do="edit" data-kind="${kind}" data-id="${r.id}" data-period="${r.period}"`;
+    return `<div class="row">${this._dateTile(r.due)}<div class="main" tabindex="0" ${open}><div>${esc(r.name)}</div><span class="sub">${esc(detail)}</span></div><div class="amt">${this._money(r.due_this_month ? r.month_amount : r.amount)}<div style="margin-top:4px">${chip}</div></div></div>`;
   }
 
   _planRows(d) {
@@ -303,7 +701,7 @@ class HomeBudgetCard extends HTMLElement {
       <button class="add" data-do="new" data-kind="pocket">${d.pockets.length ? "Add another pocket" : "Add a pocket for bills"}</button>`;
   }
 
-  _pockets(d) {
+  _pockets(d, trailing = true) {
     if (!d.pockets.length) return "";
     const money = (c) => this._money(c);
     const day = (iso) => this._date(iso, { weekday: "short", day: "numeric", month: "short" });
@@ -328,7 +726,7 @@ class HomeBudgetCard extends HTMLElement {
         <h3>Payments from this pocket (monthly share)</h3>${bills}
         <div class="under"><button class="chip due" data-do="pbalance" data-id="${p.id}">Update balance</button><button class="chip" data-do="edit" data-kind="pocket" data-id="${p.id}">Edit pocket</button></div>`, true);
     }).join("");
-    return `<h3>Pockets</h3>${cards}<h3>Bills</h3>`;
+    return `<h3>Pockets</h3>${cards}${trailing ? "<h3>Bills</h3>" : ""}`;
   }
 
   _income(d) {
@@ -340,14 +738,16 @@ class HomeBudgetCard extends HTMLElement {
   }
 
   _loans(d) {
-    return `${d.loans.length || d.plans.length ? `<div class="tiles">${this._tile("Total owed", d.totals.debt)}</div>` : `<p class="sub">No loans yet.</p>`}
+    return `${d.loans.length || d.plans.length ? `<div class="tiles">${this._tile("Total owed", d.totals.debt)}</div>` : `<p class="sub">No loans or cards yet.</p>`}
       ${d.loans.map((l) => `<div class="row"><div class="main" data-do="edit" data-kind="loan" data-id="${l.id}"><div>${esc(l.name)}</div>
-        <span class="sub">${l.rate}% · ${this._money(l.payment)} on day ${l.day}</span>
-        <span class="sub ${l.never_repaid ? "warn" : ""}">${l.balance === 0 ? "Paid off" : l.never_repaid ? "Payment does not cover the interest" : `${l.months_left} payments left, ends ${esc(this._date(l.payoff_month, { month: "short", year: "numeric" }))} · ${this._money(l.interest_left)} interest to come`}</span></div>
+        <span class="sub">${l.card ? `Credit card · ${l.mode === "full" ? `statement paid in full on day ${l.day}` : `${l.rate}% · ${this._money(l.payment)} on day ${l.day}`}` : `${l.rate}% · ${this._money(l.payment)} on day ${l.day}`}</span>
+        ${l.card && l.limit ? `<span class="sub ${l.balance > l.limit ? "warn" : ""}">Limit ${this._money(l.limit)} · ${l.balance > l.limit ? "over the limit" : `${this._money(l.available)} available`}</span>` : ""}
+        <span class="sub ${l.never_repaid && !(l.card && l.mode === "full") ? "warn" : ""}">${l.balance === 0 ? (l.card ? "Nothing owed" : "Paid off") : l.card && l.mode === "full" ? "Update the balance when the next statement arrives" : l.never_repaid ? "Payment does not cover the interest" : `${l.months_left} payments left, ends ${esc(this._date(l.payoff_month, { month: "short", year: "numeric" }))} · ${this._money(l.interest_left)} interest to come`}</span></div>
         <div class="amt">${this._money(l.balance)}</div></div>
         <div class="under">${this._extraLines("loan", l)}<button class="chip" data-do="spot" data-kind="loan" data-id="${l.id}">+ One-off payment</button><button class="chip" data-do="whatif" data-id="${l.id}">What if…</button></div>`).join("")}
       ${d.plans.length ? `<h3>PCP and payment plans</h3>${d.plans.map((p) => this._planCard(p)).join("")}` : ""}
       <button class="primary add" data-do="new" data-kind="loan">Add loan</button>
+      <button class="add" data-do="new" data-kind="creditcard">Add credit card</button>
       <button class="add" data-do="new" data-kind="pcp">Add car PCP</button>
       <button class="add" data-do="new" data-kind="instalments">Add payment plan</button>`;
   }
@@ -398,9 +798,28 @@ class HomeBudgetCard extends HTMLElement {
       <button class="primary add" data-do="new" data-kind="savings">Add savings</button>`;
   }
 
-  _list(kind) { return this._data[{ bill: "bills", income: "incomes", loan: "loans", savings: "savings", plan: "plans", holding: "holdings", allowance: "allowances", pocket: "pockets" }[kind]]; }
+  _list(kind) { return this._data[{ bill: "bills", income: "incomes", loan: "loans", savings: "savings", plan: "plans", holding: "holdings", allowance: "allowances", pocket: "pockets", transfer: "transfers" }[kind]]; }
 
-  _action({ do: what, kind, id, payment, period, extra, sure }) {
+  _action({ do: what, kind, id, payment, period, extra, sure, cents }) {
+    if (this._readonly() && what !== "tab") { this._error = "You can look at this budget but not change it."; return this._render(); }
+    if (what === "usesensor") return this._quick("set_account", { balance: Number(cents) });
+    if (what === "accountmeta") return this._accountMetaForm();
+    if (what === "inboundlabel") return this._inboundForm(this._data.incomes.find((r) => r.id === id));
+    if (what === "goalreal") {
+      const r = this._goalResult, a = this._goalArgs();
+      return this._form("savings", { balance: a.saved, target: a.target, target_date: a.by ? `${a.by}-28` : null, monthly: r.monthly, rate: 0 });
+    }
+    if (what === "goalsave") return this._dialog("Save as scenario", this._field("Name", "name", "", `maxlength="80" required`), (f) => this._change("scenario_save", { name: f.namedItem("name").value, args: this._goalArgs() }));
+    if (what === "scenarioopen") {
+      const s = this._data.scenarios.find((x) => x.id === id);
+      this._goal = { target: fromCents(s.args.target), saved: fromCents(s.args.saved || 0), mode: s.args.by ? "by" : "monthly", monthly: s.args.monthly ? fromCents(s.args.monthly) : "", by: s.args.by || "" };
+      this._goalResult = null; this._goalError = "";
+      return this._render();
+    }
+    if (what === "scenariodel") return this._quick("scenario_delete", { id });
+    if (what === "badd") return this._budgetForm(null);
+    if (what === "bpersonal") return this._quick2(() => this._manage("add", { name: "Personal", view: [], edit: [] }));
+    if (what === "baccess") return this._budgetForm(this._payload.budgets.find((b) => b.id === id));
     if (what === "read") return this._upload(false);
     if (what === "keep") return this._upload(true);
     if (what === "discard") { this._file = null; this._preview = null; return this._render(); }
@@ -426,6 +845,8 @@ class HomeBudgetCard extends HTMLElement {
       this._confirm = null;
       return this._quick("delete_extra", { kind, id, extra });
     }
+    if (what === "new" && kind === "transfer") return this._transferForm();
+    if (what === "new" && kind === "creditcard") return this._form("loan", { card: true, mode: "carry", rows: [], day: undefined });
     if (what === "new") return kind === "pcp" || kind === "instalments" ? this._planForm(kind) : kind === "holding" ? this._holdingForm() : kind === "pocket" ? this._pocketForm() : this._form(kind);
     if (what === "pbalance") return this._pocketBalanceForm(this._list("pocket").find((r) => r.id === id));
     if (what === "refresh") return this._slow("refresh", "_refreshing");
@@ -443,6 +864,8 @@ class HomeBudgetCard extends HTMLElement {
     const list = this._list(kind);
     const item = list.find((r) => r.id === id && r.period === period) || list.find((r) => r.id === id);
     if (what === "edit") {
+      if (kind === "transfer") return this._transferForm(item);
+      if (kind === "income" && item.transfer) return this._inboundForm(item);
       if (kind === "plan") return this._planForm(item.type, item);
       if (kind === "pocket") return this._pocketForm(item);
       return kind === "holding" ? this._holdingForm(item) : this._form(kind, item);
@@ -460,7 +883,7 @@ class HomeBudgetCard extends HTMLElement {
     this[flag] = true;
     this._error = "";
     this._render();
-    try { this._data = await this._hass.callWS({ type: `home_budget/${type}` }); }
+    try { this._apply(await this._call(type)); }
     catch (err) { this._error = err.message; }
     this[flag] = false;
     if (!this.shadowRoot.querySelector("dialog")) this._render();
@@ -582,7 +1005,7 @@ class HomeBudgetCard extends HTMLElement {
   }
 
   async _history(change) {
-    try { this._past_imports = await this._hass.callWS({ type: "home_budget/history", ...change }); }
+    try { this._past_imports = await this._call("history", change); }
     catch (err) { this._error = err.message; }
     if (!this.shadowRoot.querySelector("dialog")) this._render();
   }
@@ -661,6 +1084,7 @@ class HomeBudgetCard extends HTMLElement {
     body.append("settings", JSON.stringify(this._settings));
     body.append("account", this._account || "current");
     body.append("name", this._accountName || "");
+    body.append("budget", this._current() || "");
     if (commit) body.append("commit", "1");
     this._reading = true; this._error = ""; this._notice = ""; this._render();
     try {
@@ -719,7 +1143,7 @@ class HomeBudgetCard extends HTMLElement {
         return { date: now[0], units: Number(now[1]), cost: toCents(now[2]), estimated: same && set.dataset.estimated === "1", assumed: same && set.dataset.assumed === "1" };
       });
       await this._change("save", { kind: "holding", item: next });
-    }, item ? () => this._change("delete", { kind: "holding", id: item.id }) : null);
+    }, item ? () => this._change("delete", { kind: "holding", id: item.id }) : null, item ? { kind: "holding", id: item.id } : null);
     this._lines(line);
   }
 
@@ -732,7 +1156,10 @@ class HomeBudgetCard extends HTMLElement {
     });
   }
 
-  _dialog(title, fields, onSave, onDelete) {
+  _dialog(title, fields, onSave, onDelete, move) {
+    const p = this._payload, here = this._current();
+    const homes = p ? p.budgets.filter((b) => b.level === "edit") : [];
+    if (move && p?.is_owner && homes.length > 1) fields += `<label>Belongs to<select name="belongs">${homes.map((b) => `<option value="${b.id}" ${b.id === here ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select></label>`;
     const dlg = document.createElement("dialog");
     dlg.innerHTML = `<form><h2>${esc(title)}</h2><p class="error" hidden></p>${fields}
       <div class="actions">${onDelete ? `<button type="button" class="danger">Delete</button>` : ""}<button type="button" class="cancel">Cancel</button><button type="submit" class="primary">Save</button></div></form>`;
@@ -742,7 +1169,15 @@ class HomeBudgetCard extends HTMLElement {
       try { await fn(); close(); }
       catch (err) { const p = dlg.querySelector(".error"); p.textContent = err.message; p.hidden = false; }
     };
-    dlg.querySelector("form").addEventListener("submit", (ev) => { ev.preventDefault(); run(() => onSave(ev.target.elements)); });
+    dlg.querySelector("form").addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const els = dlg.querySelector("form").elements;
+      run(async () => {
+        await onSave(els);
+        const to = els.namedItem("belongs");
+        if (move && to && to.value !== here) await this._manage("move", { from: here, to: to.value, kind: move.kind, id: move.id });
+      });
+    });
     dlg.querySelector(".cancel").addEventListener("click", close);
     dlg.addEventListener("cancel", (ev) => { ev.preventDefault(); close(); });
     const del = dlg.querySelector(".actions .danger");
@@ -750,6 +1185,8 @@ class HomeBudgetCard extends HTMLElement {
       if (!del.dataset.sure) { del.dataset.sure = "1"; del.textContent = "Tap again to delete"; return; }
       run(onDelete);
     });
+    const mode = dlg.querySelector("select[name=mode]");
+    if (mode) mode.addEventListener("change", () => { dlg.querySelector(".carryonly").hidden = mode.value === "full"; });
     const linked = dlg.querySelector("[name=linked]");
     if (linked) linked.addEventListener("change", () => { dlg.querySelector(".linked").hidden = !linked.checked; });
     dlg.showModal();
@@ -774,7 +1211,7 @@ class HomeBudgetCard extends HTMLElement {
           await this._change("save", { kind, item: { ...(known ? { id: item.id } : {}), name: f.namedItem("name").value, amount: toCents(f.namedItem("amount").value) } });
           if (this._tab === "import") await this._history({});
         },
-        known ? () => this._change("delete", { kind, id: item.id }) : null);
+        known ? () => this._change("delete", { kind, id: item.id }) : null, known ? { kind, id: item.id } : null);
     }
     if (kind === "bill" || kind === "income") {
       const month = this._data.month;
@@ -792,9 +1229,13 @@ class HomeBudgetCard extends HTMLElement {
     } else if (kind === "loan") {
       const row = item && (item.rows.find((r) => r.period === this._data.month) || item.rows[0]);
       const taken = row ? row.paid : null;
-      fields += this._moneyField("Amount still owed today", "balance", i.balance, `min="0" required`)
-        + this._moneyField("Monthly payment", "payment", i.payment, `min="0" required`)
-        + this._field("Interest rate (% per year)", "rate", i.rate, `type="number" step="0.001" min="0" max="100" inputmode="decimal" required`)
+      const full = i.card && i.mode === "full";
+      fields += (i.card ? this._moneyField("Balance owed today (the statement amount if you pay in full)", "balance", i.balance, `min="0" required`)
+          + this._moneyField("Credit limit (optional)", "limit", i.limit || null, `min="0"`)
+          + `<label>How do you pay it<select name="mode"><option value="carry" ${full ? "" : "selected"}>A fixed amount each month, keeping a balance</option><option value="full" ${full ? "selected" : ""}>The statement in full each month</option></select></label>`
+          : this._moneyField("Amount still owed today", "balance", i.balance, `min="0" required`))
+        + `<div class="carryonly" ${full ? "hidden" : ""}>${this._moneyField(i.card ? "Fixed monthly payment" : "Monthly payment", "payment", i.payment, `min="0" ${i.card ? "" : "required"}`)}</div>`
+        + this._field("Interest rate (% per year)", "rate", i.rate ?? (i.card ? 0 : undefined), `type="number" step="0.001" min="0" max="100" inputmode="decimal" required`)
         + day("Day of month it is paid")
         + this._pocketSelect(i.pocket)
         + `<label>This month's payment<select name="taken">
@@ -808,7 +1249,7 @@ class HomeBudgetCard extends HTMLElement {
         + this._interestFields(i);
     }
     const saved = item && item.id;
-    const noun = { bill: "bill", income: "income", loan: "loan", savings: "savings" }[kind];
+    const noun = kind === "loan" && i.card ? "credit card" : { bill: "bill", income: "income", loan: "loan", savings: "savings" }[kind];
     this._dialog(`${saved ? "Edit" : "Add"} ${noun}`, fields, async (f) => {
       const next = { name: f.name.value };
       if (saved) next.id = item.id;
@@ -817,7 +1258,11 @@ class HomeBudgetCard extends HTMLElement {
         if (kind === "bill") next.pocket = f.pocket ? f.pocket.value || null : (item && item.pocket) || null;
         if (kind === "bill" && f.linked.checked) Object.assign(next, { source: "energy", extra: toCents(f.extra.value || 0), export: f.export.checked });
       } else if (kind === "loan") {
-        Object.assign(next, { balance: toCents(f.balance.value), payment: toCents(f.payment.value), rate: Number(f.rate.value), day: Number(f.day.value), taken: f.taken.value ? f.taken.value === "yes" : null });
+        Object.assign(next, { balance: toCents(f.balance.value), payment: toCents(f.payment.value || 0), rate: Number(f.rate.value), day: Number(f.day.value), taken: f.taken.value ? f.taken.value === "yes" : null });
+        if (i.card) {
+          Object.assign(next, { card: true, mode: f.mode.value, limit: toCents(f.limit.value || 0) });
+          if (next.mode === "carry" && !f.payment.value) throw new Error("Enter the fixed monthly payment, or choose to pay the statement in full.");
+        }
         next.pocket = f.pocket ? f.pocket.value || null : (item && item.pocket) || null;
       } else {
         Object.assign(next, { save_day: Number(f.save_day.value || 0), rate: Number(f.rate.value || 0), dirt: f.dirt.checked, balance: toCents(f.balance.value), target: toCents(f.target.value || 0), target_date: f.target_date.value, monthly: toCents(f.monthly.value || 0) });
@@ -825,7 +1270,7 @@ class HomeBudgetCard extends HTMLElement {
       await this._change("save", { kind, item: next });
       if (f.month_amount) await this._change("set_month_amount", { kind, id: item.id, period: item.period, amount: f.month_amount.value === "" ? null : toCents(f.month_amount.value) });
       if (this._tab === "import") await this._history({});
-    }, saved ? () => this._change("delete", { kind, id: item.id }) : null);
+    }, saved ? () => this._change("delete", { kind, id: item.id }) : null, saved ? { kind, id: item.id } : null);
   }
 
   _paidSelect(name, value) {
@@ -865,7 +1310,7 @@ class HomeBudgetCard extends HTMLElement {
         amount: toCents(set.querySelector("[name=amount]").value), paid: parse(set.querySelector("[name=paid]").value),
       }));
       await this._change("save", { kind: "plan", item: next });
-    }, item ? () => this._change("delete", { kind: "plan", id: item.id }) : null);
+    }, item ? () => this._change("delete", { kind: "plan", id: item.id }) : null, item ? { kind: "plan", id: item.id } : null);
     this._lines(line);
   }
 
@@ -910,7 +1355,7 @@ class HomeBudgetCard extends HTMLElement {
     const run = async () => {
       const mine = ++latest, f = form.elements;
       try {
-        const r = await this._hass.callWS({ type: "home_budget/simulate", args: {
+        const r = await this._call("simulate", { args: {
           id: loan.id, payment: f.payment.value === "" ? null : toCents(f.payment.value), lump: toCents(f.lump.value || 0), date: f.date.value || null } });
         if (mine === latest) out.innerHTML = this._whatIfResult(r);
       } catch (err) { if (mine === latest) out.innerHTML = `<p class="error">${esc(err.message)}</p>`; }

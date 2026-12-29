@@ -11,7 +11,7 @@ from homeassistant.components.http import KEY_HASS, KEY_HASS_USER, HomeAssistant
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.util import dt as dt_util
 
-from . import history, importer, region
+from . import history, importer, region, spaces
 from .const import CONF_OWNER, DOMAIN
 
 
@@ -25,9 +25,14 @@ class ImportView(HomeAssistantView):
     async def post(self, request: web.Request) -> web.Response:
         hass = request.app[KEY_HASS]
         entries = [e for e in hass.config_entries.async_entries(DOMAIN) if e.state is ConfigEntryState.LOADED]
-        if not entries or request[KEY_HASS_USER].id != entries[0].data[CONF_OWNER]:
+        if not entries:
             return self.json_message("This budget is private", 403)
-        runtime = entries[0].runtime_data
+        hub = entries[0].runtime_data
+        allowed = {
+            r["id"] for r, lv in spaces.accessible(hub.registry, request[KEY_HASS_USER].id, entries[0].data[CONF_OWNER]) if lv == "edit"
+        }
+        if not allowed:
+            return self.json_message("This budget is private", 403)
         if (request.content_length or 0) > importer.MAX_BYTES + 64 * 1024:
             return self.json_message("The file is larger than 8 MB", 413)
         fields: dict[str, Any] = {}
@@ -45,6 +50,10 @@ class ImportView(HomeAssistantView):
                     raw = bytes(chunks)
                 else:
                     fields[part.name] = await part.text()
+            budget_id = fields.get("budget") or (sorted(allowed)[0] if len(allowed) == 1 else hub.registry["budgets"][0]["id"])
+            if budget_id not in allowed:
+                return self.json_message("This budget is private", 403)
+            runtime = hub.spaces[budget_id]
             settings = json.loads(fields.get("settings") or "{}")
             if not isinstance(settings, dict):
                 raise ValueError("Bad settings")

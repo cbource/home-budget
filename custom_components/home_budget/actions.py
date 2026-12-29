@@ -54,9 +54,8 @@ async def async_apply_region(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await hass.async_add_executor_job(workdays.closed_days, dt_util.now().year)
 
 
-async def async_record_month(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_record_month(hass: HomeAssistant, entry: ConfigEntry, runtime) -> None:
     """Close finished months and refresh this month's record."""
-    runtime = entry.runtime_data
     await async_apply_region(hass, entry)
     usage = {}
     if any(bill.get("source") == "energy" for bill in runtime.data["bills"]):
@@ -76,8 +75,7 @@ async def async_record_month(hass: HomeAssistant, entry: ConfigEntry) -> None:
             runtime.data = data
 
 
-async def async_refresh_prices(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    runtime = entry.runtime_data
+async def async_refresh_prices(hass: HomeAssistant, entry: ConfigEntry, runtime) -> None:
     await async_apply_region(hass, entry)
     symbols = {h["symbol"] for h in runtime.data["holdings"] if h["symbol"] and h["manual_price"] is None}
     if not symbols:
@@ -136,13 +134,13 @@ async def _async_comments(hass: HomeAssistant, entry: ConfigEntry, view: dict) -
     return insights.comments(str(result.data)), info["name"]
 
 
-async def async_write_review(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_write_review(hass: HomeAssistant, entry: ConfigEntry, runtime) -> None:
     """Save the calculated review, with remarks from an AI if one is chosen."""
-    runtime = entry.runtime_data
     if runtime.review_lock.locked():
         raise HomeAssistantError("A review is already being written")
     async with runtime.review_lock:
-        view = budget.summarise(runtime.data, dt_util.now().date())
+        today = dt_util.now().date()
+        view = budget.summarise(runtime.data, today, runtime.inbound(today))
         text, by = insights.management(view), None
         if entry.options.get(CONF_AI_ENTITY):
             remarks, by = await _async_comments(hass, entry, view)
@@ -158,27 +156,26 @@ async def async_write_review(hass: HomeAssistant, entry: ConfigEntry) -> None:
             runtime.data = data
 
 
-async def _async_save_plain_review(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    runtime = entry.runtime_data
+async def _async_save_plain_review(hass: HomeAssistant, entry: ConfigEntry, runtime) -> None:
     async with runtime.lock:
         data = copy.deepcopy(runtime.data)
         today = dt_util.now().date()
         budget.close_months(data, today)
-        text = insights.management(budget.summarise(data, today))
+        text = insights.management(budget.summarise(data, today, runtime.inbound(today)))
         data["review"] = {"text": text[:6000], "created": dt_util.now().isoformat(timespec="minutes"), "by": None}
         budget.record_month(data, today)
         await runtime.store.async_save(data)
         runtime.data = data
 
 
-async def async_monthly_review(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    await async_refresh_prices(hass, entry)
+async def async_monthly_review(hass: HomeAssistant, entry: ConfigEntry, runtime, name: str = "") -> None:
+    await async_refresh_prices(hass, entry, runtime)
     try:
-        await async_write_review(hass, entry)
+        await async_write_review(hass, entry, runtime)
     except HomeAssistantError as err:
         # Still keep the calculated review if the model is unavailable.
         _LOGGER.warning("Monthly review written without AI comments: %s", err)
-        await _async_save_plain_review(hass, entry)
+        await _async_save_plain_review(hass, entry, runtime)
     service = entry.options.get(CONF_NOTIFY)
     if service and hass.services.has_service("notify", service):
         # No figures in the notification.
@@ -187,7 +184,7 @@ async def async_monthly_review(hass: HomeAssistant, entry: ConfigEntry) -> None:
             service,
             {
                 "title": "Budget",
-                "message": "Your monthly budget review is ready.",
+                "message": f"Your monthly budget review{f' for {name}' if name else ''} is ready.",
                 "data": {"url": "/dashboard-budget", "clickAction": "/dashboard-budget"},
             },
         )
