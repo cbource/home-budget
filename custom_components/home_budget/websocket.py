@@ -166,6 +166,11 @@ async def ws_combined(hass: HomeAssistant, connection: websocket_api.ActiveConne
             "free": None if not account or account["free"] is None else account["free"] + internal,
             "until": account["until"] if account else None,
             "to_pay": view["totals"]["to_pay"], "leftover": view["totals"]["leftover"],
+            "pockets": [
+                {"id": p["id"], "name": p["name"], "balance": p["balance"],
+                 "warn": p["balance"] is None or p["stale"] or bool(p["lowest"] and p["lowest"]["short"])}
+                for p in view["pockets"]
+            ],
         })
         for row in [*view["bills"], *(r for loan in view["loans"] for r in loan["rows"])]:
             if row.get("due_this_month") is False or row["paid"]:
@@ -178,6 +183,7 @@ async def ws_combined(hass: HomeAssistant, connection: websocket_api.ActiveConne
     connection.send_result(msg["id"], {
         "budgets": parts, "upcoming": upcoming[:12],
         "balance": sum(p["balance"] for p in known) if known else None,
+        "pockets": sum(x["balance"] for p in parts for x in p["pockets"] if x["balance"] is not None),
         "free": sum(free) if free else None,
         "to_pay": sum(p["to_pay"] for p in parts), "leftover": sum(p["leftover"] for p in parts),
     })

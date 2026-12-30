@@ -559,10 +559,11 @@ class HomeBudgetCard extends HTMLElement {
     const c = this._combinedData, money = (v) => this._money(v);
     if (!c) return `<p class="sub">Loading…</p>`;
     const hero = `<div class="hero"><div class="label"><span>Free across your budgets</span></div><div class="big ${c.free !== null && c.free < 0 ? "neg" : ""}">${c.free === null ? "–" : money(c.free)}</div>
-      <div class="legend"><span>${c.balance === null ? "No balances entered" : `Total in accounts ${money(c.balance)}`}</span><span>Still to pay ${money(c.to_pay)}</span></div>
+      <div class="legend"><span>${c.balance === null ? "No balances entered" : `Total in accounts ${money(c.balance)}`}</span>${c.pockets ? `<span>In pockets ${money(c.pockets)}</span>` : ""}<span>Still to pay ${money(c.to_pay)}</span></div>
       <span class="legend">Money moving between your budgets is counted once.</span></div>`;
     const cards = c.budgets.map((b) => `<button class="card acct" data-budget="${b.id}" style="text-align:left;align-items:stretch;white-space:normal"><span class="sub">${esc(b.name)}</span><b>${b.balance === null ? "–" : money(b.balance)}</b>
-      <span class="badge ${b.free !== null && b.free < 0 ? "warn" : ""}">${b.free === null ? "Enter a balance" : `Free ${money(b.free)}${b.until ? ` until ${esc(this._date(b.until))}` : ""}`}</span></button>`).join("");
+      <span class="badge ${b.free !== null && b.free < 0 ? "warn" : ""}">${b.free === null ? "Enter a balance" : `Free ${money(b.free)}${b.until ? ` until ${esc(this._date(b.until))}` : ""}`}</span>
+      ${(b.pockets || []).map((x) => `<span class="sub" style="display:flex;justify-content:space-between;gap:8px"><span>${esc(x.name)}${x.warn ? " ⚠" : ""}</span><span style="font-weight:600;color:var(--hb-text)">${x.balance === null ? "–" : money(x.balance)}</span></span>`).join("")}</button>`).join("");
     const rows = c.upcoming.map((r) => `<div class="row">${this._dateTile(r.due)}<div class="main" style="cursor:default"><div>${esc(r.name)}</div><span class="sub">${esc(r.budget_name)}</span></div><div class="amt">${money(r.amount)}</div></div>`).join("");
     return `${hero}<div class="carousel" style="flex-wrap:wrap">${cards}</div><h3>Coming up</h3>${rows || `<p class="sub">Nothing left to pay.</p>`}`;
   }
