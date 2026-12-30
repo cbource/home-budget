@@ -6,6 +6,7 @@ Other Home Assistant users get what the owner gives them, per budget.
 
 from __future__ import annotations
 
+import calendar
 import copy
 import re
 import uuid
@@ -104,7 +105,7 @@ def remove(registry: dict, budget_id: str) -> tuple[dict, dict]:
 
 
 def inbound_for(target_id: str, sources: dict[str, dict], labels: dict[str, str], today: date) -> list[dict]:
-    """Planned transfers other budgets send to this one, for this month.
+    """Planned transfers other budgets send to this one, and savings they ask this one to pay for their plans, for this month.
 
     Only the amount, date and paid state cross over; the label is whatever this budget chose,
     and the name of the sending budget, account or transfer is never included.
@@ -122,4 +123,18 @@ def inbound_for(target_id: str, sources: dict[str, dict], labels: dict[str, str]
                         "key": f"in:{source_id}:{item['id']}", "name": labels.get(f"{source_id}:{item['id']}") or "Transfer in",
                         "amount": r["month_amount"], "due": r["due"], "paid": r["paid"], "period": r["period"],
                     })
+        for plan in data.get("plans", []):
+            if plan.get("save_from") != target_id:
+                continue
+            status = budget.plan_status(plan, today)
+            if not status["planned"]:
+                continue
+            month = budget.month_of(today)
+            year, number = (int(part) for part in month.split("-"))
+            rows.append({
+                "kind": "fund", "plan": plan["id"], "key": f"fund:{source_id}:{plan['id']}",
+                "name": labels.get(f"{source_id}:{plan['id']}") or "Savings for another budget's plan",
+                "amount": status["planned"], "paid": status["done"], "period": month,
+                "due": status["save_date"] or date(year, number, calendar.monthrange(year, number)[1]).isoformat(),
+            })
     return rows

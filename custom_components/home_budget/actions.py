@@ -140,7 +140,7 @@ async def async_write_review(hass: HomeAssistant, entry: ConfigEntry, runtime) -
         raise HomeAssistantError("A review is already being written")
     async with runtime.review_lock:
         today = dt_util.now().date()
-        view = budget.summarise(runtime.data, today, runtime.inbound(today))
+        view = budget.summarise(runtime.data, today, runtime.inbound(today), later=runtime.inbound)
         text, by = insights.management(view), None
         if entry.options.get(CONF_AI_ENTITY):
             remarks, by = await _async_comments(hass, entry, view)
@@ -161,7 +161,7 @@ async def _async_save_plain_review(hass: HomeAssistant, entry: ConfigEntry, runt
         data = copy.deepcopy(runtime.data)
         today = dt_util.now().date()
         budget.close_months(data, today)
-        text = insights.management(budget.summarise(data, today, runtime.inbound(today)))
+        text = insights.management(budget.summarise(data, today, runtime.inbound(today), later=runtime.inbound))
         data["review"] = {"text": text[:6000], "created": dt_util.now().isoformat(timespec="minutes"), "by": None}
         budget.record_month(data, today)
         await runtime.store.async_save(data)

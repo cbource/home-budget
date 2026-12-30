@@ -26,7 +26,8 @@ The card adapts to the screen: a side menu on desktop and tablets, a bottom tab 
 ## What it does
 - **Bills:** paid or not paid from today's date, reset monthly; every 1, 2, 3, 6 or 12 months; per-month overrides.
 - **Account balance:** type it in, or link a Home Assistant sensor as the source (sensors are visible to every user).
-- **Free until your next income:** your balance minus what has to leave before the next pay arrives.
+- **Free until your next income:** your balance minus what has to leave before the next pay arrives, including next month's bills that fall before it (pay on the 25th is not free for the rest of the month).
+- **Pay period:** the Overview card from your latest pay to the next one: the pay, what it has to cover (paid and still to go, across the month end), what is left of it and the days left. The calendar-month figures are labelled as such.
 - **Working days:** payments move to your country's next banking day, income to the previous one.
 - **Several budgets:** keep for example a joint and a private personal budget side by side. The owner chooses, per budget, which other Home Assistant users can view or edit it; a budget nobody is listed on is visible only to the owner. A **Combined** view adds up what you can open.
 - **Transfers between budgets:** plan money moving from one budget to another; the receiving side sees only the amount, the date and a name it chooses, never the other budget's names or balances.
@@ -36,7 +37,7 @@ The card adapts to the screen: a side menu on desktop and tablets, a bottom tab 
 - **Loans:** balance rolls forward with monthly interest; edit any time to correct it; one-off extra payments.
 - **Credit cards:** a balance and optional limit, paid either as the statement in full each month or as a fixed amount with interest; shows what is still available. A card payment keeps its exact date, weekends included. New spending is not tracked.
 - **What if:** see how a different monthly payment or a one-off changes a loan's end date and interest.
-- **Car PCP and instalment plans:** payments left, balloon or instalments, and a savings pot for each.
+- **Car PCP and instalment plans:** payments left, balloon or instalments, and a savings pot for each. The savings can be paid from another budget (a PCP in Personal whose balloon savings come from Joint); the other budget sees only the amount and the date.
 - **Pockets:** accounts or pots that pay things, for example a bills pocket you top up monthly. Choose "Paid from" on a bill, loan or PCP; the pocket shows what its payments need each month, a suggested top-up, and from the balance you enter, the lowest point it reaches this month and any shortfall.
 - **Savings:** general pots and goals, interest (optionally less tax), automatic monthly transfer, one-off money in or out.
 - **ETFs and shares:** by ticker or ISIN, or just shares held and today's price; monthly investing; rough tax estimate.

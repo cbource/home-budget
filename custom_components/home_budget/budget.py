@@ -662,6 +662,7 @@ def plan_status(stored: dict, today: date) -> dict:
     return {
         **{key: plan[key] for key in ("id", "name", "type", "monthly", "day", "last_month")},
         "pocket": plan.get("pocket"),
+        "save_from": plan.get("save_from", ""),
         "monthly_rows": monthly_rows,
         "months_left": months_left,
         "payments": rows,
@@ -839,8 +840,9 @@ def _outgoing_keys(view: dict) -> list[tuple[str, int, bool, str]]:
         if not plan["pocket"]:
             rows += [(item_key("plan", plan["id"], r["period"], month), r["amount"], r["paid"], r["due"]) for r in plan["monthly_rows"]]
         rows += [(f"due:{p['id']}", p["month_amount"], p["paid"], p["due"]) for p in plan["payments"] if p["due_this_month"]]
-        if plan["planned"]:
+        if plan["planned"] and not plan.get("save_from"):
             rows.append((f"aside:{plan['id']}", plan["planned"], plan["done"], plan["save_date"] or end))
+    rows += [(f"fund:{r['plan']}", r["month_amount"], r["paid"], r["due"]) for r in view.get("funded", [])]
     for holding in view["holdings"]:
         if holding["recurring"]:
             rows += [(item_key("invest", holding["id"], r["period"], month), r["amount"], r["done"], r["due"]) for r in holding["recurring"]["rows"]]
@@ -854,6 +856,8 @@ def inbound_rows(inbound: list[dict], today: date) -> list[dict]:
     month = month_of(today)
     rows = []
     for item in inbound:
+        if item.get("kind") == "fund":
+            continue
         rows.append({
             "pocket": None, "source": "", "extra": 0, "export": True, "estimate": None,
             "id": item["key"], "name": item["name"], "amount": item["amount"], "day": int(item["due"][8:10]),
@@ -862,6 +866,20 @@ def inbound_rows(inbound: list[dict], today: date) -> list[dict]:
             "paid": item["paid"], "manual": False, "transfer": True,
         })
     return rows
+
+
+def funded_rows(inbound: list[dict], today: date) -> list[dict]:
+    """Savings this budget puts aside for a plan that lives in another budget (amount, date and paid state only)."""
+    month = month_of(today)
+    return [
+        {
+            "id": item["key"], "plan": item["plan"], "name": item["name"], "amount": item["amount"], "month_amount": item["amount"],
+            "due": item["due"], "paid": item["paid"], "period": item["period"], "due_this_month": item["due"][:7] == month,
+            "external": True,
+        }
+        for item in inbound
+        if item.get("kind") == "fund"
+    ]
 
 
 def _labels(view: dict) -> dict[str, str]:
@@ -878,6 +896,8 @@ def _labels(view: dict) -> dict[str, str]:
             names[f"due:{p['id']}"] = plan["name"]
     for r in view["transfers"]:
         names[f"transfer:{r['id']}"] = "Transfer to another budget"
+    for r in view.get("funded", []):
+        names[f"fund:{r['plan']}"] = r["name"]
     for p in view["pockets"]:
         names[f"pocket:{p['id']}"] = f"Top-up: {p['name']}"
     for pot in view["savings"]:
@@ -918,7 +938,84 @@ def account_events(view: dict, account: dict, accounted: set, month: str) -> dic
     return {"events": events, "lowest": lowest, "end": running}
 
 
-def summarise(data: dict, today: date, inbound: list[dict] | None = None) -> dict:
+def _month_start(index: int) -> date:
+    return date.fromisoformat(f"{month_from_index(index)}-01")
+
+
+def _neighbours(data: dict, today: date, inbound) -> dict[int, dict]:
+    """The months around this one, planned as they will be: what leaves before and after pay day."""
+    now = month_index(month_of(today))
+    inbound = inbound or (lambda _when: [])
+    return {i: summarise(data, _month_start(i), inbound(_month_start(i)), lookahead=False) for i in range(now - 1, now + 4) if i != now}
+
+
+def _next_pay(neighbours: dict[int, dict], now: int) -> dict | None:
+    """The next income that arrives after this month, and everything that leaves before it."""
+    owed = []
+    for index in range(now + 1, now + 4):
+        view = neighbours[index]
+        owed += [(amount, when) for _key, amount, _gone, when in _outgoing_keys(view)]
+        arriving = [r["due"] for r in view["incomes"] if r["due_this_month"] and r.get("state") != "ended"]
+        if arriving:
+            return {"date": min(arriving), "owed": owed}
+    return None
+
+
+def pay_cycle(view: dict, neighbours: dict[int, dict], today: date) -> dict | None:
+    """Money from one pay day to the next: what the income has to cover and what is left of it.
+
+    Calendar months hide this: pay on the 25th is not free for the rest of the month, because
+    it also has to cover the bills up to the next 25th.
+    """
+    now = month_index(view["month"])
+    today_iso = today.isoformat()
+    names = _labels(view)
+    income, out = [], []
+    for index in range(now - 1, now + 3):
+        part = view if index == now else neighbours[index]
+        label = _labels(part)
+        for r in part["incomes"]:
+            if r["due_this_month"] and r.get("state") != "ended":
+                income.append((r["due"], r["month_amount"], r["name"], r["paid"] if index == now else r["due"] <= today_iso))
+        for key, amount, gone, when in _outgoing_keys(part):
+            out.append((when, amount, _event_name(label, key), gone if index == now else when <= today_iso))
+    big = max((amount for _d, amount, _n, _p in income), default=0)
+    main = sorted(when for when, amount, _n, _p in income if big and amount * 2 >= big)
+    started = [d for d in main if d <= today_iso]
+    if not started:
+        return None
+    start = started[-1]
+    later = [d for d in main if d > today_iso]
+    end = later[0] if later else None
+    stop = end or _month_start(month_index(start[:7]) + 1).replace(day=min(int(start[8:]), 28)).isoformat()
+    inside = lambda when: start <= when < stop  # noqa: E731
+    paid_in = sum(a for d, a, _n, p in income if inside(d) and p)
+    due_in = sum(a for d, a, _n, p in income if inside(d) and not p)
+    items = [o for o in out if inside(o[0])]
+    committed = sum(o[1] for o in items)
+    spent = sum(o[1] for o in items if o[3])
+    return {
+        "start": start,
+        "end": end,
+        "income": paid_in + due_in,
+        "income_to_come": due_in,
+        "committed": committed,
+        "paid": spent,
+        "to_go": committed - spent,
+        "left": paid_in + due_in - committed,
+        "days_left": (date.fromisoformat(end) - today).days if end else None,
+        "upcoming": [
+            {"date": when, "name": name, "amount": amount}
+            for when, amount, name, done in sorted(items, key=lambda o: (o[0], o[2])) if not done
+        ],
+    }
+
+
+def summarise(data: dict, today: date, inbound: list[dict] | None = None, lookahead: bool = True, later=None) -> dict:
+    """The month as it stands. With lookahead the pay day in the next month, and what leaves before it, count too.
+
+    later(day) gives the money arriving from other budgets in a later month.
+    """
     month = month_of(today)
     order = lambda r: (r["due"], r["name"])  # noqa: E731
     view = {
@@ -930,6 +1027,7 @@ def summarise(data: dict, today: date, inbound: list[dict] | None = None) -> dic
             key=order,
         ),
         "transfers": sorted((r for i in data.get("transfers", []) for r in occurrences(i, today, data=data)), key=order),
+        "funded": funded_rows(inbound or [], today),
         "loans": sorted((loan_status(i, today) for i in data["loans"]), key=lambda r: (r["day"], r["name"])),
         "savings": [savings_status(i, today) for i in data["savings"]],
         "plans": [plan_status(i, today) for i in data["plans"]],
@@ -956,14 +1054,16 @@ def summarise(data: dict, today: date, inbound: list[dict] | None = None) -> dic
         plan_rows += [p for p in plan["payments"] if p["due_this_month"]]
     loan_extras = [{"month_amount": e["amount"], "paid": e["done"]} for _, e in month_extras(view, "loans")]
     transfers = [r for r in view["transfers"] if r["due_this_month"]]
-    outgoing = bills + loans + plan_rows + loan_extras + transfers
+    funded = [r for r in view["funded"] if r["due_this_month"]]
+    outgoing = bills + loans + plan_rows + loan_extras + transfers + funded
     totals = {
         "income": sum(r["month_amount"] for r in incomes),
         "bills": sum(r["month_amount"] for r in bills),
         "transfers_out": sum(r["month_amount"] for r in transfers),
         "transfers_in": sum(r["month_amount"] for r in incomes if r.get("transfer")),
         "loan_payments": sum(r["month_amount"] for r in loans + plan_rows + loan_extras),
-        "savings_planned": sum(p["planned"] for p in view["savings"] + view["plans"])
+        "savings_planned": sum(p["planned"] for p in view["savings"] + [p for p in view["plans"] if not p["save_from"]])
+        + sum(r["month_amount"] for r in funded)
         + sum(e["amount"] for s in ("savings", "plans") for _, e in month_extras(view, s)),
         "paid": sum(r["month_amount"] for r in outgoing if r["paid"]),
         "to_pay": sum(r["month_amount"] for r in outgoing if not r["paid"]),
@@ -978,6 +1078,7 @@ def summarise(data: dict, today: date, inbound: list[dict] | None = None) -> dic
     )
     view["totals"] = totals
 
+    neighbours = _neighbours(data, today, later) if lookahead else {}
     account = data.get("account")
     view["account"] = None
     if account:
@@ -993,6 +1094,12 @@ def summarise(data: dict, today: date, inbound: list[dict] | None = None) -> dic
         horizon = (month_end + timedelta(days=1)).isoformat()
         until = following[0] if following and following[0] < horizon else None
         before = sum(amount for amount, when in owed if when < (until or horizon))
+        if until is None and lookahead:
+            # Pay in the next month still has to wait for what leaves between now and then.
+            ahead = _next_pay(neighbours, month_index(month))
+            if ahead:
+                until = ahead["date"]
+                before += sum(amount for amount, when in ahead["owed"] if when < until)
         incoming = sum(
             r["month_amount"]
             for r in incomes
@@ -1011,6 +1118,7 @@ def summarise(data: dict, today: date, inbound: list[dict] | None = None) -> dic
         }
         if not stale:
             view["account"].update(account_events(view, account, accounted, month))
+    view["cycle"] = pay_cycle(view, neighbours, today) if lookahead else None
     view["account_meta"] = {"name": "", "sensor": "", **data.get("account_meta", {})}
     view["scenarios"] = list(data.get("scenarios", []))
     view["past"] = {key: value for key, value in data["months"].items() if key < month}
@@ -1027,7 +1135,7 @@ def summarise(data: dict, today: date, inbound: list[dict] | None = None) -> dic
 
 def _planned(view: dict) -> None:
     """Nothing in a future month has been paid: show it all as still to come."""
-    rows = [*view["bills"], *view["incomes"], *view["transfers"]]
+    rows = [*view["bills"], *view["incomes"], *view["transfers"], *view["funded"]]
     for loan in view["loans"]:
         rows += loan["rows"]
     for plan in view["plans"]:
@@ -1053,13 +1161,13 @@ def forecast(data: dict, today: date, month: str, inbound=None) -> dict:
     if not now < target <= now + MAX_AHEAD:
         raise ValueError("Choose a month after this one, up to three years ahead")
     inbound = inbound or (lambda _when: [])
-    base = summarise(data, today, inbound(today))
+    base = summarise(data, today, inbound(today), later=inbound)
     account = base["account"]
     carried = account["end"] if account and not account["stale"] and "end" in account else None
     start = carried
     for index in range(now + 1, target + 1):
         first = date.fromisoformat(f"{month_from_index(index)}-01")
-        view = summarise(data, first, inbound(first))
+        view = summarise(data, first, inbound(first), lookahead=False)
         start = carried
         if carried is not None:
             carried += view["totals"]["leftover"]
@@ -1082,7 +1190,7 @@ def forecast(data: dict, today: date, month: str, inbound=None) -> dict:
 
 
 def snapshot(data: dict, today: date) -> dict:
-    view = summarise(data, today)
+    view = summarise(data, today, lookahead=False)
     month = view["month"]
     payments = [("Bill", r["name"], r["due"], r["month_amount"], r["paid"]) for r in view["bills"] if r["due_this_month"]]
     for loan in view["loans"]:
@@ -1356,6 +1464,7 @@ def _build_plan(item: dict, old: dict | None, today: date) -> dict:
         "overrides": overrides,
         "payments": payments,
         "saved": _cents(item.get("saved", 0), "Saved"),
+        "save_from": str(item.get("save_from") or "").strip(),
         "done": old.get("done", {}) if old else {},
         "extras": old.get("extras", []) if old else [],
         **_interest_fields(item, old, "saved", today),
@@ -1791,7 +1900,7 @@ def apply(data: dict, action: str, args: dict, today: date) -> dict:
             data["account"] = None
         else:
             balance = _cents(args["balance"], "Balance", negative=True)
-            view = summarise(data, today)
+            view = summarise(data, today, lookahead=False)
             accounted = [key for key, _, gone, _when in _outgoing_keys(view) if gone]
             accounted += [
                 item_key("income", r["id"], r["period"], month)

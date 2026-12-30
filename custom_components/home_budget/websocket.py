@@ -48,7 +48,7 @@ def sensor_info(hass: HomeAssistant, view: dict) -> dict | None:
 
 
 def view_of(hass: HomeAssistant, entry, space) -> dict:
-    view = budget.summarise(space.data, dt_util.now().date(), space.inbound(dt_util.now().date()))
+    view = budget.summarise(space.data, dt_util.now().date(), space.inbound(dt_util.now().date()), later=space.inbound)
     view["ai"] = actions.ai_info(hass, entry)
     view["sensor"] = sensor_info(hass, view)
     return view
@@ -150,7 +150,7 @@ async def ws_combined(hass: HomeAssistant, connection: websocket_api.ActiveConne
     parts, upcoming = [], []
     for record, lv in access.options:
         space = access.hub.spaces[record["id"]]
-        view = budget.summarise(space.data, today, space.inbound(today))
+        view = budget.summarise(space.data, today, space.inbound(today), later=space.inbound)
         account = view["account"]
         # A transfer between two budgets that are both in this view is not money leaving.
         internal = 0
@@ -199,6 +199,12 @@ async def ws_change(hass: HomeAssistant, connection: websocket_api.ActiveConnect
         reachable = {r["id"] for r, _ in access.options}
         if target not in reachable or target == runtime.id:
             connection.send_error(msg["id"], "invalid_format", "Choose another budget that you can open")
+            return
+    if msg["action"] == "save" and args.get("kind") == "plan" and (args.get("item") or {}).get("save_from"):
+        payer = args["item"]["save_from"]
+        reachable = {r["id"] for r, _ in access.options}
+        if payer not in reachable or payer == runtime.id:
+            connection.send_error(msg["id"], "invalid_format", "Choose another budget that you can open to pay the savings")
             return
     async with runtime.lock:
         try:
@@ -333,6 +339,10 @@ async def ws_manage(hass: HomeAssistant, connection: websocket_api.ActiveConnect
             elif action == "delete":
                 registry, record = spaces.remove(registry, args.get("id"))
                 space = hub.spaces.pop(record["id"])
+                for other in hub.spaces.values():  # plans that were saved for from the deleted budget now save from their own
+                    if any(p.get("save_from") == record["id"] for p in other.data["plans"]):
+                        other.data = {**other.data, "plans": [{**p, "save_from": ""} if p.get("save_from") == record["id"] else p for p in other.data["plans"]]}
+                        await other.store.async_save(other.data)
                 await space.store.async_remove()
                 await space.history_store.async_remove()
                 selected = registry["budgets"][0]["id"]
@@ -343,6 +353,8 @@ async def ws_manage(hass: HomeAssistant, connection: websocket_api.ActiveConnect
                 first, second = sorted((source, target), key=lambda s: s.id)
                 async with first.lock, second.lock:
                     left, item = budget.take_item(source.data, args.get("kind"), args.get("id"))
+                    if args["kind"] == "plan" and item.get("save_from") == target.id:
+                        item = {**item, "save_from": ""}  # it now lives where its savings come from
                     moved = budget.put_item(target.data, args["kind"], item, today)
                     budget.record_month(left, today)
                     await target.store.async_save(moved)

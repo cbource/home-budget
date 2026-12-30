@@ -40,12 +40,21 @@ def test_without_any_income_everything_this_month_counts():
     assert a["until"] is None and a["before_income"] == 330000 and a["free"] == 65000 - 330000
 
 
-def test_once_this_months_pay_has_arrived_the_horizon_is_the_end_of_the_month():
+def test_once_this_months_pay_has_arrived_the_horizon_is_the_next_pay_in_the_next_month():
     data = build()
     ident = data["incomes"][0]["id"]
     data = budget.apply(data, "set_paid", {"kind": "income", "id": ident, "paid": True}, TODAY)
     a = account(data)
-    assert a["until"] is None and a["free"] == 65000 - 330000  # next month's pay is not modelled yet
+    # what is left of December plus the early January bill, which leaves before the January pay
+    assert a["until"] == "2027-01-25" and a["before_income"] == 340000 and a["free"] == 65000 - 340000
+
+
+def test_the_next_months_bills_after_the_next_pay_do_not_count():
+    data = build()
+    data = budget.apply(data, "set_paid", {"kind": "income", "id": data["incomes"][0]["id"], "paid": True}, TODAY)
+    data = add(data, "bill", TODAY, name="Rent", amount=50000, day=28, every=1)  # after 25 January, so it waits for that pay
+    a = account(data)
+    assert a["until"] == "2027-01-25" and a["before_income"] == 340000 + 50000  # December's rent counts, January's does not
 
 
 def test_overdue_payments_always_count():

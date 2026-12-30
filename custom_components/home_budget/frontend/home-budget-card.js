@@ -449,11 +449,14 @@ class HomeBudgetCard extends HTMLElement {
         .filter((r) => r.due_this_month && !r.paid).map((r) => [r.due, this._payRow(r, r.kind)]),
       ...[...this._planRows(d), ...this._extraRows(d)].filter((r) => !r.paid).map((r) => [r.due, r.html]),
       ...d.transfers.filter((r) => r.due_this_month && !r.paid).map((r) => [r.due, this._payRow(r, "transfer")]),
+      ...(d.funded || []).filter((r) => r.due_this_month && !r.paid).map((r) => [r.due, this._fundedRow(r)]),
     ].sort((x, y) => x[0].localeCompare(y[0]));
     const asides = d.plans.filter((x) => x.planned && !x.done);
+    const nextMonth = (d.cycle?.upcoming || []).filter((u) => u.date.slice(0, 7) > d.month);
     const left = `<div class="head"><h2>Coming up</h2><button class="link" data-do="tab" data-id="bills">See all</button></div>
       ${upcoming.slice(0, 8).map((r) => r[1]).join("") || `<p class="sub">Nothing left to pay this month.</p>`}
       ${upcoming.length > 8 ? `<p class="sub">${upcoming.length - 8} more on the Bills page.</p>` : ""}
+      ${nextMonth.length ? `<h3>Next month, before your pay${d.cycle?.end ? ` on ${esc(this._date(d.cycle.end, { day: "numeric", month: "short" }))}` : ""}</h3>${nextMonth.map((u) => `<div class="row">${this._dateTile(u.date)}<div class="main" style="cursor:default"><div>${esc(u.name)}</div></div><div class="amt">${money(u.amount)}</div></div>`).join("")}` : ""}
       ${this._investRows(d, false)}
       ${asides.length ? `<h3>Still to put aside</h3>${asides.map((x) => `<div class="row">${this._asideChip(x)}<div class="main" data-do="edit" data-kind="plan" data-id="${x.id}"><div>${esc(x.name)}</div>${this._transferLine(x)}</div><div class="amt">${money(x.planned)}</div></div>`).join("")}` : ""}`;
 
@@ -472,10 +475,19 @@ class HomeBudgetCard extends HTMLElement {
     const note = `<div class="card"><h2>${warn ? "Needs a look" : "Looking fine"}</h2><p style="margin:0;line-height:1.5">${esc(warn ? warn.text : "Nothing in this month's checks needs attention.")}</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" data-do="tab" data-id="review">Open review</button><button data-do="tab" data-id="plan">Try in Plan</button></div></div>`;
 
-    const summary = `<div class="card"><h2>This month</h2>${[["Income", t.income], ["Bills", t.bills], ["Loan and plan payments", t.loan_payments], ["Planned savings", t.savings_planned], ["Regular investing", t.investing], ...(t.transfers_out ? [["Sent to other budgets", t.transfers_out]] : []), ["Monthly leftover", t.leftover], ["Total debt", t.debt], ["Total saved", t.saved]]
+    const cy = d.cycle;
+    const short = (iso) => this._date(iso, { day: "numeric", month: "short" });
+    const period = cy ? `<div class="card"><div class="head"><h2>Pay period</h2><span class="sub">${esc(short(cy.start))} → ${cy.end ? esc(short(cy.end)) : "next pay"}</span></div>
+      <div class="row" style="padding:8px 0"><div class="main" style="cursor:default"><div style="font-weight:500">Pay in</div></div><div class="amt">${money(cy.income)}</div></div>
+      <div class="row" style="padding:8px 0"><div class="main" style="cursor:default"><div style="font-weight:500">Has to cover</div><span class="sub">${money(cy.paid)} paid · ${money(cy.to_go)} still to go</span></div><div class="amt">${money(cy.committed)}</div></div>
+      <div class="bar"><i style="width:${cy.committed ? Math.min(100, (cy.paid / cy.committed) * 100) : 0}%"></i></div>
+      <div class="row" style="padding:8px 0"><div class="main" style="cursor:default"><div style="font-weight:500">Left of this pay</div></div><div class="amt ${cy.left < 0 ? "neg" : ""}">${money(cy.left)}</div></div>
+      <span class="sub">${cy.end ? `Your pay on ${esc(short(cy.start))} covers everything up to ${esc(short(cy.end))}${cy.days_left !== null ? ` (${cy.days_left} days left)` : ""}. Bills in the next month count too.` : "Add the next pay to see where this period ends."}</span></div>` : "";
+
+    const summary = `<div class="card"><h2>Calendar month</h2><span class="sub">1st to last day, not from pay day to pay day</span>${[["Income", t.income], ["Bills", t.bills], ["Loan and plan payments", t.loan_payments], ["Planned savings", t.savings_planned], ["Regular investing", t.investing], ...(t.transfers_out ? [["Sent to other budgets", t.transfers_out]] : []), ["Leftover in this calendar month", t.leftover], ["Total debt", t.debt], ["Total saved", t.saved]]
       .map(([l, v]) => `<div class="row" style="padding:8px 0"><div class="main" style="cursor:default"><div style="font-weight:500">${l}</div></div><div class="amt ${v < 0 ? "neg" : ""}">${money(v)}</div></div>`).join("")}</div>`;
     return `${hero}<div class="quick">${quick}</div>
-      <div class="grid2"><div class="stack">${left}</div><div class="stack">${accounts}${donut}${note}${summary}</div></div>`;
+      <div class="grid2"><div class="stack">${left}</div><div class="stack">${accounts}${period}${donut}${note}${summary}</div></div>`;
   }
 
   _donut(d, planned = false) {
@@ -504,13 +516,14 @@ class HomeBudgetCard extends HTMLElement {
     const out = t.bills + t.loan_payments + t.savings_planned + t.investing + t.transfers_out;
     const hero = `<div class="hero"><div class="label"><span>${fc.end_balance === null ? `Left over in ${esc(month)}` : `Balance at the end of ${esc(month)}`}</span><span class="pill ${t.leftover < 0 ? "warn" : ""}">${t.leftover < 0 ? "Spending more than coming in" : "Forecast"}</span></div>
       <div class="big ${(fc.end_balance ?? t.leftover) < 0 ? "neg" : ""}">${money(fc.end_balance ?? t.leftover)}</div>
-      <div class="legend"><span>In ${money(t.income)}</span><span>Out ${money(out)}</span><span>${t.leftover < 0 ? "Short" : "Left"} ${money(Math.abs(t.leftover))}</span></div>
+      <div class="legend"><span>In ${money(t.income)}</span><span>Out ${money(out)}</span><span>${t.leftover < 0 ? "Net short" : "Net"} ${money(Math.abs(t.leftover))}</span></div>
       ${fc.end_balance === null ? `<span class="legend">Enter your account balance to see where it will stand.</span>` : `<span class="legend">Starts the month at ${money(fc.start_balance)}, assuming everything planned happens and nothing else is spent.</span>`}</div>`;
     const rows = [
       ...f.incomes.filter((r) => r.due_this_month).map((r) => [r.due, this._payRow(r, "income")]),
       ...f.bills.filter((r) => r.due_this_month).map((r) => [r.due, this._payRow(r, "bill")]),
       ...this._loanRows(f).map((r) => [r.due, this._payRow(r, "loan")]),
       ...f.transfers.filter((r) => r.due_this_month).map((r) => [r.due, this._payRow(r, "transfer")]),
+      ...(f.funded || []).filter((r) => r.due_this_month).map((r) => [r.due, this._fundedRow(r)]),
       ...[...this._planRows(f), ...this._extraRows(f)].map((r) => [r.due, r.html]),
     ].sort((x, y) => x[0].localeCompare(y[0]));
     const changes = [...f.bills, ...f.incomes, ...f.transfers, ...f.loans].filter((r) => (r.starts && r.starts.slice(0, 7) === f.month) || (r.ends && r.ends.slice(0, 7) === f.month))
@@ -789,6 +802,20 @@ class HomeBudgetCard extends HTMLElement {
     return rows.sort((a, b) => a.due.localeCompare(b.due));
   }
 
+  _fundedRow(r) {
+    return `<div class="row"><span class="badge ${r.paid ? "" : "warn"}">${r.paid ? "Put aside" : "Not yet"}</span><div class="main" data-do="fundedlabel" data-id="${r.id}"><div>${esc(r.name)}</div><span class="sub">${esc(this._date(r.due, { weekday: "short", day: "numeric", month: "short" }))} · put aside for a plan in another budget</span></div><div class="amt">${this._money(r.month_amount)}</div></div>`;
+  }
+
+  _fundedForm(r) {
+    this._dialog("Savings for another budget's plan",
+      `<p class="sub">${this._money(r.month_amount)} on ${esc(this._date(r.due))}. You only see the amount and the date. The other budget marks it as put aside. Choose what to call it here.</p>` + this._field("Name", "label", r.name === "Savings for another budget's plan" ? "" : r.name, `maxlength="40" placeholder="Savings for another budget's plan"`),
+      (f) => this._change("inbound_label", { key: r.id.slice(5), label: f.namedItem("label").value }));
+  }
+
+  _payer(p) {
+    return p.save_from ? this._payload.budgets.find((b) => b.id === p.save_from)?.name || "another budget" : "";
+  }
+
   _asideChip(p) {
     if (!p.planned && !p.done) return "";
     return `<button class="chip ${p.done ? "paid" : "due"}" data-do="aside" data-id="${p.id}">${p.done ? `Put aside ${this._money(p.planned)}` : "Put aside"}</button>`;
@@ -802,7 +829,8 @@ class HomeBudgetCard extends HTMLElement {
         <span class="sub">${esc(left)}</span>
         ${next.map((x) => `<span class="sub ${x.overdue ? "warn" : ""}">${p.type === "pcp" ? "Balloon " : ""}${this._money(x.amount)} on ${esc(this._date(x.due, { day: "numeric", month: "short", year: "numeric" }))}</span>`).join("")}
         ${p.to_save_for ? `<div class="bar"><i style="width:${p.progress * 100}%"></i></div>` : ""}
-        <span class="sub">${this._money(p.saved)} saved of ${this._money(p.to_save_for)} · ${esc(advice)}</span></div>
+        <span class="sub">${this._money(p.saved)} saved of ${this._money(p.to_save_for)} · ${esc(advice)}</span>
+        ${p.save_from ? `<span class="sub">Savings paid from ${esc(this._payer(p))}</span>` : ""}</div>
       <div class="amt">${this._money(p.owed)}<span class="sub">owed</span></div></div>`;
   }
 
@@ -811,6 +839,7 @@ class HomeBudgetCard extends HTMLElement {
     const loans = this._loanRows(d);
     return `${this._pockets(d)}${due.map((r) => this._payRow(r, "bill")).join("") || `<p class="sub">No bills due this month.</p>`}
       ${loans.length || this._planRows(d).length || this._extraRows(d).length ? `<h3>Loan and plan payments</h3>${loans.map((r) => this._payRow(r, "loan")).join("")}${[...this._planRows(d), ...this._extraRows(d)].map((r) => r.html).join("")}` : ""}
+      ${(d.funded || []).length ? `<h3>Savings paid for other budgets</h3>${d.funded.map((r) => this._fundedRow(r)).join("")}` : ""}
       ${other.length ? `<h3>Later</h3>${other.map((r) => this._payRow(r, "bill")).join("")}` : ""}
       ${this._investRows(d, true)}
       <button class="primary add" data-do="new" data-kind="bill">Add bill</button>
@@ -910,7 +939,7 @@ class HomeBudgetCard extends HTMLElement {
         <div class="amt">${this._money(p.balance)}</div><button data-do="spot" data-kind="savings" data-id="${p.id}" aria-label="One-off payment in or out">±</button></div>${p.extras.length ? `<div class="under">${this._extraLines("savings", p)}</div>` : ""}`).join("")}
       ${d.plans.length ? `<h3>Saved for PCP and payment plans</h3>${d.plans.map((p) => `<div class="row">${this._asideChip(p)}<div class="main" data-do="edit" data-kind="plan" data-id="${p.id}"><div>${esc(p.name)}</div>
         ${p.to_save_for ? `<div class="bar"><i style="width:${p.progress * 100}%"></i></div>` : ""}
-        <span class="sub">${p.to_save_for ? `of ${this._money(p.to_save_for)} still to be paid` : "nothing left to save for"}</span>${this._transferLine(p)}${this._interestLine(p)}</div>
+        <span class="sub">${p.to_save_for ? `of ${this._money(p.to_save_for)} still to be paid` : "nothing left to save for"}${p.save_from ? ` · paid from ${esc(this._payer(p))}` : ""}</span>${this._transferLine(p)}${this._interestLine(p)}</div>
         <div class="amt">${this._money(p.saved)}</div><button data-do="spot" data-kind="plan" data-id="${p.id}" aria-label="One-off payment in or out">±</button></div>${p.extras.length ? `<div class="under">${this._extraLines("plan", p)}</div>` : ""}`).join("")}` : ""}
       <button class="primary add" data-do="new" data-kind="savings">Add savings</button>`;
   }
@@ -923,6 +952,7 @@ class HomeBudgetCard extends HTMLElement {
     if (this._future() && ["toggle", "saved", "aside"].includes(what)) { this._error = "That month has not arrived yet, so nothing can be marked paid or put aside."; return this._render(); }
     if (what === "usesensor") return this._quick("set_account", { balance: Number(cents) });
     if (what === "accountmeta") return this._accountMetaForm();
+    if (what === "fundedlabel") return this._fundedForm((this._data.funded || []).find((r) => r.id === id));
     if (what === "inboundlabel") return this._inboundForm(this._data.incomes.find((r) => r.id === id));
     if (what === "goalreal") {
       const r = this._goalResult, a = this._goalArgs();
@@ -1416,14 +1446,17 @@ class HomeBudgetCard extends HTMLElement {
         + `<label>This month's payment${this._paidSelect("taken", choice((i.monthly_rows || []).find((r) => r.period === this._data.month) || (i.monthly_rows || [])[0]))}</label>`
         + this._pocketSelect(i.pocket);
     }
+    const others = this._payload.budgets.filter((b) => b.id !== this._current());
     fields += `<div class="lines">${(i.payments || [{}]).map(line).join("")}</div>`
       + (pcp ? "" : `<button type="button" class="more">Add another payment</button>`)
       + this._moneyField(pcp ? "Saved towards the balloon so far" : "Saved towards these payments so far", "saved", i.saved || 0, `min="0" required`)
+      + (others.length ? `<label>${pcp ? "Balloon savings paid from" : "Savings paid from"}<select name="save_from"><option value="">This budget</option>${others.map((b) => `<option value="${b.id}" ${b.id === i.save_from ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select></label><p class="sub">Choose another budget if the money you put aside comes from there. It then counts against that budget, which sees only the amount and the date.</p>` : "")
       + this._interestFields(i);
     const noun = pcp ? "car PCP" : "payment plan";
     this._dialog(`${item ? "Edit" : "Add"} ${noun}`, fields, async (f) => {
       const next = { type, name: f.namedItem("name").value, saved: toCents(f.namedItem("saved").value), rate: Number(f.namedItem("rate").value || 0), dirt: f.namedItem("dirt").checked, save_day: Number(f.namedItem("save_day").value || 0) };
       if (item) next.id = item.id;
+      next.save_from = f.namedItem("save_from") ? f.namedItem("save_from").value : "";
       if (pcp) next.pocket = f.namedItem("pocket") ? f.namedItem("pocket").value || null : (item && item.pocket) || null;
       if (pcp) Object.assign(next, { monthly: toCents(f.namedItem("monthly").value), day: Number(f.namedItem("day").value), last_month: f.namedItem("last_month").value, taken: parse(f.namedItem("taken").value) });
       next.payments = [...this.shadowRoot.querySelectorAll("dialog fieldset")].map((set) => ({
